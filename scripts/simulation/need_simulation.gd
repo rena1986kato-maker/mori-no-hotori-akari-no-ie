@@ -8,6 +8,7 @@ var _config: Dictionary = {}
 var _last_eat_absolute_minute: int = -1
 var _last_hunger_warning_day: int = -1
 var _meal_marks: Dictionary = {}
+var _sleep_until_energy_recovery: bool = false
 
 func configure(config: Dictionary) -> void:
 	_config = config.duplicate(true)
@@ -40,6 +41,8 @@ func advance(game_minutes: int, absolute_start_minute: int, is_working: bool, in
 func choose_action(day_index: int, minute_of_day: int, food_count: int, indoors: bool, near_fire: bool) -> String:
 	var thresholds: Dictionary = _config.get("thresholds", {})
 	if sleeping:
+		if _sleep_until_energy_recovery:
+			return "wake" if energy >= 60.0 else ""
 		if minute_of_day >= 360 and minute_of_day < 1320:
 			return "wake"
 		return ""
@@ -66,11 +69,13 @@ func eat(day_index: int, minute_of_day: int) -> void:
 	if not slot.is_empty():
 		_meal_marks["%d_%s" % [day_index, slot]] = true
 
-func begin_sleep() -> void:
+func begin_sleep(daytime_recovery: bool = false) -> void:
 	sleeping = true
+	_sleep_until_energy_recovery = daytime_recovery
 
 func wake_up() -> void:
 	sleeping = false
+	_sleep_until_energy_recovery = false
 
 func _meal_slot(minute_of_day: int) -> String:
 	for window in _config.get("meal_windows", []):

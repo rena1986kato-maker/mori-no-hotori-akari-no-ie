@@ -309,6 +309,18 @@ func get_resource_remaining(resource_id: String) -> int:
 		return 0
 	return int(_resources_by_id[resource_id].get("amount", 0))
 
+func get_resource_by_id(resource_id: String) -> Dictionary:
+	if not _resources_by_id.has(resource_id):
+		return {}
+	return _resources_by_id[resource_id].duplicate(true)
+
+func get_available_resource_ids(item_id: String) -> Array[String]:
+	var result: Array[String] = []
+	for resource in _resources:
+		if str(resource.get("item_id", "")) == item_id and int(resource.get("amount", 0)) > 0:
+			result.append(str(resource.get("id", "")))
+	return result
+
 func harvest_one(resource_id: String, day_index: int = 0) -> Dictionary:
 	if not _resources_by_id.has(resource_id):
 		return {}

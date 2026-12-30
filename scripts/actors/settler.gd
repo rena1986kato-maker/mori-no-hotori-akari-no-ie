@@ -7,6 +7,8 @@ var _path: Array[Vector2i] = []
 var _path_index: int = 0
 var _tile_size: int = 32
 var sleeping: bool = false
+var movement_paused: bool = false
+var movement_speed_multiplier: float = 1.0
 var _bubble_text: String = ""
 var _bubble_remaining: float = 0.0
 
@@ -33,6 +35,13 @@ func set_sleeping(value: bool) -> void:
 		stop_moving()
 	queue_redraw()
 
+func sync_visual_state_from(source: Node2D) -> void:
+	position = source.position
+	sleeping = bool(source.get("sleeping"))
+	_bubble_text = str(source.get("_bubble_text"))
+	_bubble_remaining = float(source.get("_bubble_remaining"))
+	queue_redraw()
+
 func show_bubble(message: String, duration: float = 3.0) -> void:
 	_bubble_text = message
 	_bubble_remaining = duration
@@ -48,10 +57,10 @@ func _process(delta: float) -> void:
 		if _bubble_remaining <= 0.0:
 			_bubble_text = ""
 			queue_redraw()
-	if sleeping or not is_moving:
+	if sleeping or movement_paused or not is_moving:
 		return
 	var target := Vector2(_path[_path_index]) * _tile_size + Vector2.ONE * (_tile_size * 0.5)
-	position = position.move_toward(target, move_speed * delta)
+	position = position.move_toward(target, move_speed * maxf(movement_speed_multiplier, 0.0) * delta)
 	if position.distance_to(target) <= 0.5:
 		position = target
 		_path_index += 1

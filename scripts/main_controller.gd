@@ -4,6 +4,7 @@ const CraftingSystem = preload("res://scripts/crafting/crafting_system.gd")
 const WorldClockScript = preload("res://scripts/simulation/world_clock.gd")
 const NeedSimulationScript = preload("res://scripts/simulation/need_simulation.gd")
 const AreaViewScript = preload("res://scripts/world/area_view.gd")
+const SettlerScript = preload("res://scripts/actors/settler.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -18,6 +19,10 @@ var _canvas_modulate: CanvasModulate
 var _main_camera: Camera2D
 var _mini_camera: Camera2D
 var _mini_area: Node2D
+var _mini_settler: Node2D
+var _harvest_quantity: SpinBox
+var _harvest_order_list: VBoxContainer
+var _harvest_order_notice: Label
 var _main_focus: String = "base"
 var _mini_focus: String = "field"
 var _inventory: Dictionary = {
@@ -30,6 +35,10 @@ var _inventory: Dictionary = {
 	"plank": 0,
 }
 var _pending_resource_id: String = ""
+var _harvest_orders: Array[Dictionary] = []
+var _next_harvest_order_id: int = 1
+var _pending_placement_recipe_id: String = ""
+var _pending_placement_anchor: Vector2i = Vector2i(-1, -1)
 var _selected_recipe_id: String = ""
 var _crafting = CraftingSystem.new()
 var _clock = WorldClockScript.new()
@@ -84,6 +93,12 @@ func _build_world_views() -> void:
 	_mini_area.name = "FieldAreaView"
 	_mini_area.set_script(AreaViewScript)
 	viewport.add_child(_mini_area)
+	_mini_settler = Node2D.new()
+	_mini_settler.name = "SettlerMirror"
+	_mini_settler.z_index = 4
+	_mini_settler.set_script(SettlerScript)
+	_mini_settler.set("movement_paused", true)
+	_mini_area.add_child(_mini_settler)
 	_mini_camera = Camera2D.new()
 	_mini_camera.name = "FieldCamera"
 	_mini_camera.zoom = Vector2(0.58, 0.58)
@@ -123,6 +138,33 @@ func _build_hud() -> void:
 	_needs_label = Label.new()
 	_needs_label.name = "Needs"
 	stack.add_child(_needs_label)
+	var harvest_controls := HBoxContainer.new()
+	var quantity_label := Label.new()
+	quantity_label.text = "採取数"
+	harvest_controls.add_child(quantity_label)
+	_harvest_quantity = SpinBox.new()
+	_harvest_quantity.name = "HarvestQuantity"
+	_harvest_quantity.min_value = 1
+	_harvest_quantity.max_value = 99
+	_harvest_quantity.step = 1
+	_harvest_quantity.value = 1
+	_harvest_quantity.custom_minimum_size.x = 90
+	harvest_controls.add_child(_harvest_quantity)
+	var quantity_help := Label.new()
+	quantity_help.text = "素材をクリックして予約"
+	harvest_controls.add_child(quantity_help)
+	stack.add_child(harvest_controls)
+	_harvest_order_notice = Label.new()
+	_harvest_order_notice.name = "HarvestOrderNotice"
+	_harvest_order_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	stack.add_child(_harvest_order_notice)
+	var order_scroll := ScrollContainer.new()
+	order_scroll.custom_minimum_size = Vector2(350, 85)
+	stack.add_child(order_scroll)
+	_harvest_order_list = VBoxContainer.new()
+	_harvest_order_list.name = "HarvestOrderList"
+	_harvest_order_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	order_scroll.add_child(_harvest_order_list)
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(360, 235)
 	stack.add_child(scroll)
@@ -176,8 +218,11 @@ func _build_hud() -> void:
 	_mini_camera.make_current()
 	_mini_area.sync_state_from(area_view)
 	_update_mini_title()
+	_refresh_harvest_order_list()
 
 func _process(delta: float) -> void:
+	settler.movement_paused = _clock.paused
+	settler.movement_speed_multiplier = _clock.speed_multiplier
 	var absolute_start_minute: int = _clock.total_day_index * 1440 + _clock.minute_of_day
 	var previous_day_index: int = _clock.total_day_index
 	var advanced_minutes: int = _clock.advance(delta)
@@ -204,22 +249,23 @@ func _handle_autonomous_action() -> void:
 	var action: String = _needs.choose_action(_clock.total_day_index, _clock.minute_of_day, int(_inventory["berries"]), sheltered, near_fire)
 	match action:
 		"sleep":
-			_needs.begin_sleep()
-			_pending_resource_id = ""
+			var daytime_recovery: bool = _clock.minute_of_day >= 360 and _clock.minute_of_day < 1320
+			_needs.begin_sleep(daytime_recovery)
 			settler.set_sleeping(true)
 			settler.show_bubble("眠くなった。おやすみ。")
-			_sleep_skip_button.visible = true
+			_sleep_skip_button.visible = not daytime_recovery
 		"wake":
 			_needs.wake_up()
 			settler.set_sleeping(false)
+			_resume_pending_instruction()
 			settler.show_bubble("朝だな。")
 			_sleep_skip_button.visible = false
 		"eat":
 			_inventory["berries"] = int(_inventory["berries"]) - 1
 			_needs.eat(_clock.total_day_index, _clock.minute_of_day)
-			_pending_resource_id = ""
 			settler.stop_moving()
 			settler.show_bubble("木の実を食べる。")
+			_resume_pending_resource_order()
 			_refresh_inventory()
 		"hungry":
 			settler.show_bubble("食べ物がないな。")
@@ -229,7 +275,7 @@ func _handle_autonomous_action() -> void:
 				settler.show_bubble("あたたかい。")
 
 func _update_clock_display() -> void:
-	_clock_label.text = "%s　%s\\n%s　｜　表示: %s" % [
+	_clock_label.text = "%s　%s\n%s　｜　表示: %s" % [
 		_clock.date_text(),
 		_clock.time_text(),
 		"停止中" if _clock.paused else ("早送り ×3" if is_equal_approx(_clock.speed_multiplier, _fast_forward_multiplier) else "通常速度"),
@@ -238,7 +284,7 @@ func _update_clock_display() -> void:
 
 func _update_needs_display() -> void:
 	var action_text := "睡眠中" if _needs.sleeping else ("移動・作業中" if settler.is_moving else "休憩中")
-	_needs_label.text = "満腹 %d　体力 %d　体温 %d\\nいま: %s" % [
+	_needs_label.text = "満腹 %d　体力 %d　体温 %d\nいま: %s" % [
 		roundi(_needs.fullness), roundi(_needs.energy), roundi(_needs.body_temperature), action_text
 	]
 
@@ -257,6 +303,8 @@ func _update_camera_targets() -> void:
 		_mini_camera.position = area_view.to_local(settler.global_position)
 	else:
 		_mini_camera.position = area_view.tile_center(Vector2i(40, 70))
+	if is_instance_valid(_mini_settler):
+		_mini_settler.sync_visual_state_from(settler)
 
 func swap_views() -> void:
 	var previous_main := _main_focus
@@ -288,6 +336,9 @@ func _on_world_state_changed() -> void:
 
 func _on_pause_pressed() -> void:
 	_clock.paused = not _clock.paused
+	settler.movement_paused = _clock.paused
+	if not _clock.paused and not settler.is_moving:
+		call_deferred("_on_settler_arrived")
 	_update_clock_display()
 
 func _on_speed_pressed() -> void:
@@ -298,14 +349,16 @@ func _on_speed_pressed() -> void:
 func _on_sleep_skip_pressed() -> void:
 	if not _needs.sleeping:
 		return
+	if _clock.minute_of_day >= 360 and _clock.minute_of_day < 1320:
+		return
 	var absolute_start_minute: int = _clock.total_day_index * 1440 + _clock.minute_of_day
 	var advanced_minutes: int = _clock.skip_to_morning()
 	var cell: Vector2i = area_view.world_to_tile(area_view.to_local(settler.global_position))
 	_needs.advance(advanced_minutes, absolute_start_minute, false, area_view.is_sheltered(cell), area_view.is_near_fire(cell, 4))
 	_needs.wake_up()
 	settler.set_sleeping(false)
+	_resume_pending_instruction()
 	settler.show_bubble("朝だな。")
-	_pending_resource_id = ""
 	_sleep_skip_button.visible = false
 	area_view.advance_day(_clock.total_day_index)
 	_update_clock_display()
@@ -351,6 +404,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		_selected_recipe_id = ""
+		_pending_placement_recipe_id = ""
+		_pending_placement_anchor = Vector2i(-1, -1)
 		area_view.hide_placement_preview()
 		_status_label.text = "指示を取り消した。"
 		return
@@ -363,9 +418,14 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not _selected_recipe_id.is_empty():
 		_handle_recipe_click(local_click)
 		return
+	if not _pending_placement_recipe_id.is_empty():
+		return
 	var resource: Dictionary = area_view.get_resource_at(local_click)
 	if not resource.is_empty():
 		_order_harvest(resource)
+		return
+	if not _harvest_orders.is_empty():
+		_status_label.text = "採取指示を実行中。取り消すか順番を変えてから移動先を指定する。"
 		return
 	_pending_resource_id = ""
 	var target: Vector2i = area_view.world_to_tile(local_click)
@@ -403,6 +463,21 @@ func _handle_recipe_click(local_click: Vector2) -> void:
 	if not area_view.can_place_object(recipe, anchor):
 		_status_label.text = "そこには置けない。赤い場所を避けて設置先を選ぶ。"
 		return
+	if not _crafting.can_afford(_selected_recipe_id, _inventory):
+		_status_label.text = _missing_text(_selected_recipe_id)
+		return
+	var settler_cell: Vector2i = area_view.world_to_tile(area_view.to_local(settler.global_position))
+	if _tile_in_placement_footprint(recipe, anchor, settler_cell):
+		var escape_path: Array[Vector2i] = _find_placement_escape_path(recipe, anchor, settler_cell)
+		if escape_path.is_empty():
+			_status_label.text = "主人公が退避できる空きタイルがない。別の場所を選ぶ。"
+			return
+		_pending_placement_recipe_id = _selected_recipe_id
+		_pending_placement_anchor = anchor
+		settler.follow_path(escape_path, area_view.tile_size)
+		_status_label.text = "建築場所を空けるため、ガルドが近くへ移動している。"
+		_clear_selected_recipe()
+		return
 	if not _crafting.try_spend(_selected_recipe_id, _inventory):
 		_status_label.text = _missing_text(_selected_recipe_id)
 		return
@@ -424,23 +499,281 @@ func _clear_selected_recipe() -> void:
 	_selected_recipe_id = ""
 	area_view.hide_placement_preview()
 
-func _order_harvest(resource: Dictionary) -> void:
-	var resource_id := str(resource.get("id", ""))
+func _tile_in_placement_footprint(recipe: Dictionary, anchor: Vector2i, cell: Vector2i) -> bool:
+	var size_data: Array = recipe.get("footprint", [])
+	if size_data.size() != 2:
+		return false
+	return cell.x >= anchor.x and cell.y >= anchor.y and cell.x < anchor.x + int(size_data[0]) and cell.y < anchor.y + int(size_data[1])
+
+func _find_placement_escape_path(recipe: Dictionary, anchor: Vector2i, start: Vector2i) -> Array[Vector2i]:
+	var size_data: Array = recipe.get("footprint", [])
+	if size_data.size() != 2:
+		return []
+	var size := Vector2i(int(size_data[0]), int(size_data[1]))
+	for radius in range(1, 9):
+		var candidates: Array[Vector2i] = []
+		for y in range(anchor.y - radius, anchor.y + size.y + radius):
+			for x in range(anchor.x - radius, anchor.x + size.x + radius):
+				var cell := Vector2i(x, y)
+				var on_ring := x == anchor.x - radius or x == anchor.x + size.x + radius - 1 or y == anchor.y - radius or y == anchor.y + size.y + radius - 1
+				if not on_ring or _tile_in_placement_footprint(recipe, anchor, cell) or not area_view.is_tile_walkable(cell):
+					continue
+				var path: Array[Vector2i] = area_view.find_path(start, cell)
+				if not path.is_empty():
+					candidates.append(cell)
+		if not candidates.is_empty():
+			candidates.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+				return a.distance_squared_to(start) < b.distance_squared_to(start)
+			)
+			return area_view.find_path(start, candidates[0])
+	return []
+
+func _resume_pending_instruction() -> void:
+	if not _pending_placement_recipe_id.is_empty():
+		var recipe: Dictionary = _crafting.get_recipe(_pending_placement_recipe_id)
+		var anchor := _pending_placement_anchor
+		var start: Vector2i = area_view.world_to_tile(area_view.to_local(settler.global_position))
+		if _tile_in_placement_footprint(recipe, anchor, start):
+			var escape_path: Array[Vector2i] = _find_placement_escape_path(recipe, anchor, start)
+			if not escape_path.is_empty():
+				settler.follow_path(escape_path, area_view.tile_size)
+		else:
+			_complete_pending_placement()
+		return
+	if not _harvest_orders.is_empty():
+		_dispatch_current_harvest_order()
+		return
+	_resume_pending_resource_order()
+
+func _resume_pending_resource_order() -> void:
+	if not _harvest_orders.is_empty():
+		_dispatch_current_harvest_order()
+		return
+	if _pending_resource_id.is_empty() or _needs.sleeping:
+		return
 	var start: Vector2i = area_view.world_to_tile(area_view.to_local(settler.global_position))
-	var target: Vector2i = area_view.get_resource_work_tile(resource_id, start)
+	var target: Vector2i = area_view.get_resource_work_tile(_pending_resource_id, start)
 	if target.x < 0:
-		_status_label.text = "そこへ行く道が見つからない。"
 		return
 	var path: Array[Vector2i] = area_view.find_path(start, target)
-	if path.is_empty():
-		_status_label.text = "そこへ行く道が見つからない。"
+	if not path.is_empty():
+		settler.follow_path(path, area_view.tile_size)
+
+func _complete_pending_placement() -> void:
+	var recipe_id := _pending_placement_recipe_id
+	var anchor := _pending_placement_anchor
+	var recipe: Dictionary = _crafting.get_recipe(recipe_id)
+	if recipe.is_empty() or not area_view.can_place_object(recipe, anchor):
+		_pending_placement_recipe_id = ""
+		_pending_placement_anchor = Vector2i(-1, -1)
+		_status_label.text = "建築場所を確保できなかった。別の場所を選ぶ。"
 		return
-	_pending_resource_id = resource_id
-	settler.follow_path(path, area_view.tile_size)
-	_status_label.text = "%sの採取を指示した。ガルドが向かっている。" % resource.get("name", "素材")
+	var settler_cell: Vector2i = area_view.world_to_tile(area_view.to_local(settler.global_position))
+	if _tile_in_placement_footprint(recipe, anchor, settler_cell):
+		var escape_path: Array[Vector2i] = _find_placement_escape_path(recipe, anchor, settler_cell)
+		if not escape_path.is_empty():
+			settler.follow_path(escape_path, area_view.tile_size)
+			return
+		_pending_placement_recipe_id = ""
+		_pending_placement_anchor = Vector2i(-1, -1)
+		_status_label.text = "主人公が退避できる空きタイルがない。"
+		return
+	_pending_placement_recipe_id = ""
+	_pending_placement_anchor = Vector2i(-1, -1)
+	if not _crafting.try_spend(recipe_id, _inventory):
+		_status_label.text = _missing_text(recipe_id)
+		return
+	if not area_view.place_object(recipe, anchor):
+		_status_label.text = "配置できなかった。材料は消費していない。"
+		return
+	_refresh_inventory()
+	_status_label.text = "%sを設置した。" % recipe.get("name", "建物")
+
+func _order_harvest(resource: Dictionary) -> void:
+	var quantity := roundi(_harvest_quantity.value) if is_instance_valid(_harvest_quantity) else 1
+	var order_id := enqueue_harvest_order(str(resource.get("id", "")), quantity)
+	if order_id < 0:
+		_status_label.text = "その素材はもう採れない。"
+		return
+	_status_label.text = "%sを%d個集める指示を予約した。" % [resource.get("name", "素材"), quantity]
+
+func enqueue_harvest_order(resource_id: String, quantity: int) -> int:
+	if quantity <= 0:
+		return -1
+	var resource: Dictionary = area_view.get_resource_by_id(resource_id)
+	if resource.is_empty() or int(resource.get("amount", 0)) <= 0:
+		return -1
+	var order_id := _next_harvest_order_id
+	_next_harvest_order_id += 1
+	_harvest_orders.append({
+		"id": order_id,
+		"item_id": str(resource.get("item_id", "")),
+		"name": str(resource.get("name", "素材")),
+		"quantity": quantity,
+		"collected": 0,
+		"resource_id": resource_id
+	})
+	_harvest_order_notice.text = ""
+	_refresh_harvest_order_list()
+	if _harvest_orders.size() == 1:
+		_dispatch_current_harvest_order()
+	return order_id
+
+func get_harvest_order_snapshots() -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for order in _harvest_orders:
+		result.append(order.duplicate(true))
+	return result
+
+func cancel_harvest_order(order_id: int) -> bool:
+	for index in range(_harvest_orders.size()):
+		if int(_harvest_orders[index].get("id", -1)) != order_id:
+			continue
+		var was_active := index == 0
+		_harvest_orders.remove_at(index)
+		_refresh_harvest_order_list()
+		if was_active:
+			settler.stop_moving()
+			_dispatch_current_harvest_order()
+		return true
+	return false
+
+func move_harvest_order(order_id: int, direction: int) -> bool:
+	if direction == 0:
+		return false
+	for index in range(_harvest_orders.size()):
+		if int(_harvest_orders[index].get("id", -1)) != order_id:
+			continue
+		var target_index := index + (-1 if direction < 0 else 1)
+		if target_index < 0 or target_index >= _harvest_orders.size():
+			return false
+		var moved_order: Dictionary = _harvest_orders[index]
+		_harvest_orders[index] = _harvest_orders[target_index]
+		_harvest_orders[target_index] = moved_order
+		_refresh_harvest_order_list()
+		if mini(index, target_index) == 0:
+			settler.stop_moving()
+			_dispatch_current_harvest_order()
+		return true
+	return false
+
+func _refresh_harvest_order_list() -> void:
+	if not is_instance_valid(_harvest_order_list):
+		return
+	for child in _harvest_order_list.get_children():
+		_harvest_order_list.remove_child(child)
+		child.queue_free()
+	for index in range(_harvest_orders.size()):
+		var order: Dictionary = _harvest_orders[index]
+		var row := HBoxContainer.new()
+		row.name = "HarvestOrderRow_%d" % int(order.get("id", 0))
+		var label := Label.new()
+		var state_prefix := "▶ " if index == 0 else "　"
+		label.text = "%s%s %d/%d個" % [state_prefix, order.get("name", "素材"), int(order.get("collected", 0)), int(order.get("quantity", 0))]
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(label)
+		var up_button := Button.new()
+		up_button.text = "↑"
+		up_button.disabled = index == 0
+		up_button.pressed.connect(move_harvest_order.bind(int(order["id"]), -1))
+		row.add_child(up_button)
+		var down_button := Button.new()
+		down_button.text = "↓"
+		down_button.disabled = index >= _harvest_orders.size() - 1
+		down_button.pressed.connect(move_harvest_order.bind(int(order["id"]), 1))
+		row.add_child(down_button)
+		var cancel_button := Button.new()
+		cancel_button.text = "取消"
+		cancel_button.pressed.connect(cancel_harvest_order.bind(int(order["id"])))
+		row.add_child(cancel_button)
+		_harvest_order_list.add_child(row)
+
+func _find_resource_for_order(order: Dictionary, start: Vector2i) -> String:
+	var resource_ids: Array[String] = area_view.get_available_resource_ids(str(order.get("item_id", "")))
+	var preferred_id := str(order.get("resource_id", ""))
+	if resource_ids.has(preferred_id):
+		resource_ids.erase(preferred_id)
+		resource_ids.push_front(preferred_id)
+	var best_resource_id := ""
+	var best_path_length := 2147483647
+	for resource_id in resource_ids:
+		var target: Vector2i = area_view.get_resource_work_tile(resource_id, start)
+		if target.x < 0:
+			continue
+		var path: Array[Vector2i] = area_view.find_path(start, target)
+		if not path.is_empty() and path.size() < best_path_length:
+			best_resource_id = resource_id
+			best_path_length = path.size()
+	return best_resource_id
+
+func _dispatch_current_harvest_order() -> void:
+	while not _harvest_orders.is_empty():
+		if _needs.sleeping:
+			return
+		var order: Dictionary = _harvest_orders[0]
+		var start: Vector2i = area_view.world_to_tile(area_view.to_local(settler.global_position))
+		var resource_id := _find_resource_for_order(order, start)
+		if resource_id.is_empty():
+			_fail_current_harvest_order(order)
+			continue
+		order["resource_id"] = resource_id
+		var target: Vector2i = area_view.get_resource_work_tile(resource_id, start)
+		var path: Array[Vector2i] = area_view.find_path(start, target)
+		if path.is_empty():
+			order["resource_id"] = ""
+			continue
+		settler.follow_path(path, area_view.tile_size)
+		_refresh_harvest_order_list()
+		return
+	_refresh_harvest_order_list()
+
+func _fail_current_harvest_order(order: Dictionary) -> void:
+	var material_name := str(order.get("name", "素材"))
+	var message := "%sが尽きた。採れる場所がないため次の指示へ進む。" % material_name
+	_harvest_order_notice.text = message
+	settler.show_bubble(message)
+	_status_label.text = message
+	_harvest_orders.pop_front()
+	_refresh_harvest_order_list()
+
+func _finish_current_harvest_order() -> void:
+	_harvest_orders.pop_front()
+	_refresh_harvest_order_list()
+	_dispatch_current_harvest_order()
+
+func _harvest_for_current_order() -> void:
+	if _harvest_orders.is_empty():
+		return
+	var order: Dictionary = _harvest_orders[0]
+	var resource_id := str(order.get("resource_id", ""))
+	var result: Dictionary = area_view.harvest_one(resource_id, _clock.total_day_index)
+	if result.is_empty():
+		order["resource_id"] = ""
+		_dispatch_current_harvest_order()
+		return
+	var item_id := str(result.get("item_id", ""))
+	var amount := int(result.get("amount", 1))
+	_inventory[item_id] = int(_inventory.get(item_id, 0)) + amount
+	order["collected"] = int(order.get("collected", 0)) + amount
+	_refresh_inventory()
+	if int(order["collected"]) >= int(order["quantity"]):
+		_finish_current_harvest_order()
+		return
+	if int(result.get("remaining", 0)) <= 0:
+		order["resource_id"] = ""
+	_dispatch_current_harvest_order()
+	_refresh_harvest_order_list()
 
 func _on_settler_arrived() -> void:
-	if _pending_resource_id.is_empty() or _needs.sleeping:
+	if _clock.paused or _needs.sleeping:
+		return
+	if not _pending_placement_recipe_id.is_empty():
+		_complete_pending_placement()
+		return
+	if not _harvest_orders.is_empty():
+		_harvest_for_current_order()
+		return
+	if _pending_resource_id.is_empty():
 		return
 	var result: Dictionary = area_view.harvest_one(_pending_resource_id, _clock.total_day_index)
 	_pending_resource_id = ""

@@ -1,4 +1,9 @@
 extends Node2D
+## 主人公ガルド。表示はユーザー生成のスプライトシート（4方向×4コマ）を使う。
+## 行の並び: 0=下向き, 1=上向き, 2=左向き, 3=右向き。素材が無い場合は手続き描画に落ちる。
+
+const GARD_TEXTURE: Texture2D = preload("res://assets/characters/gard.png")
+const GARD_CELL := Vector2(48, 64)
 
 @export var move_speed: float = 110.0
 signal destination_reached
@@ -12,6 +17,7 @@ var movement_speed_multiplier: float = 1.0
 var _bubble_text: String = ""
 var _bubble_remaining: float = 0.0
 var _facing: float = 1.0  # 1=右向き, -1=左向き
+var _dir: int = 0  # スプライトの行: 0=下, 1=上, 2=左, 3=右
 var _walk_phase: float = 0.0
 var _bob_time: float = 0.0
 
@@ -42,6 +48,7 @@ func sync_visual_state_from(source: Node2D) -> void:
 	position = source.position
 	sleeping = bool(source.get("sleeping"))
 	_facing = float(source.get("_facing"))
+	_dir = int(source.get("_dir"))
 	_walk_phase = float(source.get("_walk_phase"))
 	_bubble_text = str(source.get("_bubble_text"))
 	_bubble_remaining = float(source.get("_bubble_remaining"))
@@ -67,8 +74,13 @@ func _process(delta: float) -> void:
 		return
 	var target := Vector2(_path[_path_index]) * _tile_size + Vector2.ONE * (_tile_size * 0.5)
 	var step := move_speed * maxf(movement_speed_multiplier, 0.0) * delta
-	if absf(target.x - position.x) > 1.0:
-		_facing = 1.0 if target.x > position.x else -1.0
+	var to_target := target - position
+	if absf(to_target.x) > 1.0:
+		_facing = 1.0 if to_target.x > 0.0 else -1.0
+	if absf(to_target.x) >= absf(to_target.y):
+		_dir = 3 if to_target.x > 0.0 else 2
+	else:
+		_dir = 0 if to_target.y > 0.0 else 1
 	position = position.move_toward(target, step)
 	_walk_phase += step * 0.16
 	queue_redraw()
@@ -96,7 +108,27 @@ func _limb(from: Vector2, to: Vector2, color: Color, width: float) -> void:
 	draw_line(from, to, color, width)
 	draw_circle(to, width * 0.5, color)
 
+func _ready() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+
 func _draw_standing() -> void:
+	if GARD_TEXTURE != null:
+		_draw_sprite()
+		return
+	_draw_standing_procedural()
+
+func _draw_sprite() -> void:
+	var moving := is_moving and not movement_paused
+	var frame := 0
+	if moving:
+		frame = int(fmod(_walk_phase, TAU) / TAU * 4.0) % 4
+	var bob := -absf(sin(_walk_phase)) * 1.2 if moving else 0.0
+	var src := Rect2(Vector2(frame, _dir) * GARD_CELL, GARD_CELL)
+	# 表示は36×48px（タイル32px基準）、足元は影の位置に合わせる
+	var dest := Rect2(Vector2(-18, -32 + bob), Vector2(36, 48))
+	draw_texture_rect_region(GARD_TEXTURE, dest, src)
+
+func _draw_standing_procedural() -> void:
 	var moving := is_moving and not movement_paused
 	var swing := sin(_walk_phase) if moving else 0.0
 	var bob := -absf(cos(_walk_phase)) * 1.6 if moving else sin(_bob_time * 1.8) * 0.5

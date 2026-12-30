@@ -1,6 +1,10 @@
 extends Node2D
 ## 森の縁の陰影、川の流れ・岸の泡、装飾の針葉樹を描く環境レイヤー。
-## ゲームプレイには影響しない純粋な見た目の層。
+## ゲームプレイには影響しない純粋な見た目の層。装飾の木はユーザー生成の素材画像を使う。
+
+const TREE_BROADLEAF: Texture2D = preload("res://assets/trees/tree_broadleaf.png")
+const TREE_PINE: Texture2D = preload("res://assets/trees/tree_pine.png")
+const TREE_DEAD: Texture2D = preload("res://assets/trees/tree_dead.png")
 
 var _tile_types: Array[String] = []
 var _map_width: int = 0
@@ -10,6 +14,7 @@ var _time: float = 0.0
 var _redraw_accum: float = 0.0
 
 func setup(tile_types: Array[String], map_width: int, map_height: int, tile_size: int) -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	_tile_types = tile_types
 	_map_width = map_width
 	_map_height = map_height
@@ -51,9 +56,9 @@ func _draw() -> void:
 				_draw_water(x, y, origin, ts, t == "shallow")
 			elif t == "forest" or t == "dark_forest":
 				_draw_forest_edge(x, y, origin, ts, t == "dark_forest")
-				# 装飾の針葉樹（採取対象の木と区別できるよう細身・濃色）
-				if _hash(x, y, 7) % 11 == 0:
-					_draw_pine(origin + Vector2(ts * 0.5, ts * 0.72), 0.75 + float(_hash(x, y, 8) % 40) / 100.0)
+				# 装飾の木（素材画像。採取対象の木より小さめに置く）
+				if _hash(x, y, 7) % 9 == 0:
+					_draw_decor_tree(origin + Vector2(ts * 0.5, ts * 0.85), _hash(x, y, 8), t == "dark_forest")
 			elif t == "meadow":
 				# 草原にまばらな花と草の房
 				var h := _hash(x, y, 11)
@@ -108,6 +113,26 @@ func _draw_forest_edge(x: int, y: int, origin: Vector2, ts: float, dark: bool) -
 			for i in range(3):
 				var r := ts * (0.52 - float(i) * 0.13)
 				draw_circle(center, r, Color(shade.r, shade.g, shade.b, shade.a * (0.35 + float(i) * 0.3)))
+
+func _draw_decor_tree(base: Vector2, h: int, dark: bool) -> void:
+	var texture: Texture2D
+	if dark:
+		texture = TREE_DEAD if h % 3 == 0 else TREE_PINE
+	else:
+		texture = TREE_PINE if h % 3 == 0 else TREE_BROADLEAF
+	if texture == null:
+		_draw_pine(base, 0.9)
+		return
+	var height := 62.0 + float(h % 19)  # 62〜80px
+	var width := height * float(texture.get_width()) / float(texture.get_height())
+	# 影
+	var shadow := PackedVector2Array()
+	for i in range(16):
+		var a := TAU * float(i) / 16.0
+		shadow.append(base + Vector2(2, 1) + Vector2(cos(a) * width * 0.30, sin(a) * 4.0))
+	draw_colored_polygon(shadow, Color(0.07, 0.11, 0.07, 0.32))
+	var tint := Color(0.78, 0.85, 0.80) if dark else Color(0.94, 0.97, 0.94)
+	draw_texture_rect(texture, Rect2(base + Vector2(-width * 0.5, -height), Vector2(width, height)), false, tint)
 
 func _draw_pine(base: Vector2, scale_factor: float) -> void:
 	# 影

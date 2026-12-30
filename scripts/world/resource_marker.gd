@@ -1,10 +1,17 @@
 extends Node2D
-## 資源マーカー。木・岩・草・枝・粘土・木の実を陰影のある絵で描く。
+## 資源マーカー。木はユーザー生成の素材画像、岩・草・枝・粘土・木の実は陰影のある手続き描画。
+
+const TREE_BROADLEAF: Texture2D = preload("res://assets/trees/tree_broadleaf.png")
+const TREE_PINE: Texture2D = preload("res://assets/trees/tree_pine.png")
+const TREE_DEAD: Texture2D = preload("res://assets/trees/tree_dead.png")
+
+var tile_type: String = ""
 
 var resource_data: Dictionary = {}
 var tile_size: int = 32
 
 func configure(data: Dictionary, map_tile_size: int) -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	resource_data = data
 	tile_size = map_tile_size
 	queue_redraw()
@@ -50,6 +57,22 @@ func _draw_amount_badge() -> void:
 		str(resource_data.get("amount", 0)), HORIZONTAL_ALIGNMENT_CENTER, 12, 11, Color("f3ecd8"))
 
 func _draw_tree() -> void:
+	var s := _seed()
+	# 素材の木：広葉樹と針葉樹を混ぜ、暗い森では枯れ木も混ぜる
+	var texture: Texture2D = TREE_PINE if s % 3 == 0 else TREE_BROADLEAF
+	if tile_type == "dark_forest" and s % 2 == 0:
+		texture = TREE_DEAD
+	if texture != null:
+		_shadow(Vector2(3, 17), 17, 5.5)
+		var height := 92.0 + float(s % 13)  # 92〜104px、個体差
+		var width := height * float(texture.get_width()) / float(texture.get_height())
+		var dest := Rect2(Vector2(-width * 0.5, 18.0 - height), Vector2(width, height))
+		var tint := Color(0.82, 0.88, 0.82) if tile_type == "dark_forest" else Color.WHITE
+		draw_texture_rect(texture, dest, false, tint)
+		return
+	_draw_tree_procedural()
+
+func _draw_tree_procedural() -> void:
 	var s := _seed()
 	_shadow(Vector2(3, 17), 17, 5.5)
 	# 根元と幹（先細り＋樹皮の筋）

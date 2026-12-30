@@ -253,6 +253,7 @@ func _build_resource_markers() -> void:
 		marker.set_script(RESOURCE_MARKER_SCRIPT)
 		var tile: Array = resource["tile"]
 		marker.position = tile_center(Vector2i(int(tile[0]), int(tile[1])))
+		marker.set("tile_type", _tile_types[int(tile[1]) * map_width + int(tile[0])])
 		marker.configure(resource, tile_size)
 		marker_layer.add_child(marker)
 		_markers[str(resource["id"])] = marker

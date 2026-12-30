@@ -1,12 +1,17 @@
 extends Node2D
 ## 設置物マーカー。猟師小屋・焚き火・かまど・貯蔵箱・寝床・ベッドを
-## 質感と陰影のある絵で描く。焚き火の炎と煙突の煙はアニメーションする。
+## 質感と陰影のある絵で描く。猟師小屋はユーザー生成の素材画像（屋根修理前後で切替）。
+## 焚き火の炎と煙突の煙はアニメーションする。
+
+const HUT_BROKEN: Texture2D = preload("res://assets/buildings/hut_broken.png")
+const HUT_REPAIRED: Texture2D = preload("res://assets/buildings/hut_repaired.png")
 
 var object_data: Dictionary = {}
 var tile_size: int = 32
 var _time: float = 0.0
 
 func configure(data: Dictionary, map_tile_size: int) -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	object_data = data
 	tile_size = map_tile_size
 	_time = float(absi(hash(str(data.get("id", "")))) % 100) / 10.0
@@ -51,6 +56,28 @@ func _draw() -> void:
 # ---------- 猟師小屋 ----------
 
 func _draw_hut() -> void:
+	var fp := _footprint()
+	var repaired := bool(object_data.get("roof_repaired", false))
+	var texture: Texture2D = HUT_REPAIRED if repaired else HUT_BROKEN
+	if texture != null:
+		# 足元の影
+		var shadow := PackedVector2Array()
+		for i in range(24):
+			var a := TAU * float(i) / 24.0
+			shadow.append(Vector2(fp.x * 0.5, fp.y + 2) + Vector2(cos(a) * fp.x * 0.54, sin(a) * 13.0))
+		draw_colored_polygon(shadow, Color(0.07, 0.11, 0.07, 0.32))
+		# フットプリント（6×5タイル）より少し大きく、底辺を揃える
+		var width := fp.x + 30.0
+		var height := width * float(texture.get_height()) / float(texture.get_width())
+		var dest := Rect2(Vector2((fp.x - width) * 0.5, fp.y + 8.0 - height), Vector2(width, height))
+		draw_texture_rect(texture, dest, false)
+		if repaired:
+			# 煙突（右上あたり）から煙
+			_draw_chimney_smoke(dest.position + Vector2(width * 0.79, height * 0.10))
+		return
+	_draw_hut_procedural()
+
+func _draw_hut_procedural() -> void:
 	var fp := _footprint()
 	var ts := float(tile_size)
 	var repaired := bool(object_data.get("roof_repaired", false))

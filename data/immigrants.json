@@ -1,0 +1,174 @@
+{
+  "source": "docs/森のほとり、灯りの家_詳細仕様書_v1.11.md 付録H・第1部5章",
+  "rules": {
+    "max_immigrants": 8,
+    "candidates_presented_per_vacant_house": 2,
+    "max_concurrent_scenarios": 2,
+    "first_immigrant_fixed": "mira",
+    "presentation_condition": "meeting_area_known_or_better",
+    "season_condition": false,
+    "deadline_or_failure": false,
+    "affinity_check": false,
+    "request_items_auto_consumed": false,
+    "field_work_minutes": 240,
+    "food_blocks_migration": false,
+    "water_blocks_migration": false,
+    "food_warning_threshold_per_resident": 3,
+    "residents_leave": false,
+    "states": [
+      "rumor",
+      "awaiting_meeting",
+      "request",
+      "one_day_stay",
+      "awaiting_migration",
+      "resident"
+    ]
+  },
+  "immigrants": [
+    {
+      "id": "mira",
+      "name": "ミラ",
+      "job": "職人",
+      "age": 28,
+      "meeting_place": "獣道の入口（初期エリア南端）",
+      "meeting_area": "base",
+      "request": {
+        "items": {
+          "wood": 3,
+          "old_nail": 3
+        },
+        "field_work": false
+      },
+      "migration_conditions": [
+        "vacant_house",
+        "stove"
+      ]
+    },
+    {
+      "id": "toruba",
+      "name": "トルバ",
+      "job": "木こり",
+      "age": 45,
+      "meeting_place": "明るい林",
+      "meeting_area": "bright_forest",
+      "request": {
+        "items": {
+          "rope": 2
+        },
+        "field_work": true,
+        "field_work_note": "荷車を一緒に動かす（半日）"
+      },
+      "migration_conditions": [
+        "vacant_house"
+      ]
+    },
+    {
+      "id": "sedo",
+      "name": "セド",
+      "job": "料理人",
+      "age": 38,
+      "meeting_place": "小川のほとり（拠点）",
+      "meeting_area": "base",
+      "request": {
+        "items": {
+          "mushroom": 3,
+          "berries": 5
+        },
+        "field_work": false
+      },
+      "migration_conditions": [
+        "vacant_house",
+        "stove"
+      ]
+    },
+    {
+      "id": "yona",
+      "name": "ヨナ",
+      "job": "農家",
+      "age": 34,
+      "meeting_place": "荒れた畑の跡",
+      "meeting_area": "ruined_field",
+      "request": {
+        "items": {},
+        "field_work": true,
+        "field_work_note": "畑の跡の整地（半日）"
+      },
+      "migration_conditions": [
+        "vacant_house",
+        "field_plot"
+      ]
+    },
+    {
+      "id": "guren",
+      "name": "グレン",
+      "job": "薬師",
+      "age": 62,
+      "meeting_place": "暗い森の入口",
+      "meeting_area": "dark_forest_entrance",
+      "request": {
+        "items": {
+          "herb": 5
+        },
+        "field_work": false
+      },
+      "migration_conditions": [
+        "vacant_house"
+      ]
+    },
+    {
+      "id": "dan",
+      "name": "ダン",
+      "job": "大工",
+      "age": 40,
+      "meeting_place": "旧街道の廃墟",
+      "meeting_area": "old_road_ruins",
+      "request": {
+        "items": {},
+        "field_work": true,
+        "field_work_note": "廃墟の木材を一緒に運び出す（半日）。運んだ木材×5は拠点の在庫に入る",
+        "reward_items": {
+          "wood": 5
+        }
+      },
+      "migration_conditions": [
+        "vacant_house"
+      ]
+    },
+    {
+      "id": "rou",
+      "name": "ロウ",
+      "job": "猟師",
+      "age": 24,
+      "meeting_place": "暗い森",
+      "meeting_area": "dark_forest",
+      "request": {
+        "items": {
+          "rope": 2,
+          "wood": 3
+        },
+        "field_work": false
+      },
+      "migration_conditions": [
+        "vacant_house",
+        "fence"
+      ]
+    },
+    {
+      "id": "nora",
+      "name": "ノーラ",
+      "job": "織り手",
+      "age": 30,
+      "meeting_place": "旧街道",
+      "meeting_area": "old_road",
+      "request": {
+        "items": {
+          "cloth": 2
+        },
+        "field_work": false
+      },
+      "migration_conditions": [
+        "vacant_house"
+      ]
+    }
+  ]
+}

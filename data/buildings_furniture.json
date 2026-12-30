@@ -1,0 +1,566 @@
+{
+  "source": "docs/森のほとり、灯りの家_詳細仕様書_v1.11.md 付録I・付録E・マスターテーブル",
+  "rules": {
+    "auto_craft": false,
+    "built_only_when_ordered": true,
+    "tools_not_consumed_as_materials": true,
+    "basic_items_available_from_start": true,
+    "premium_furniture_unlock": "carpentry_tools_or_dan_or_mira",
+    "demolition_refund_ratio": 0.5,
+    "occupied_house_demolishable": false,
+    "furniture_movable": true,
+    "cancel_refund_ratio": 1.0,
+    "houses_only_at_base": true,
+    "outside_base_allowed": [
+      "field_plot",
+      "warding_lamp",
+      "lookout",
+      "signpost"
+    ]
+  },
+  "intermediate_materials": [
+    {
+      "id": "plank",
+      "name": "板材",
+      "costs": {
+        "wood": 1
+      }
+    },
+    {
+      "id": "stone_material",
+      "name": "石材",
+      "costs": {
+        "stone": 2
+      }
+    },
+    {
+      "id": "rope",
+      "name": "縄",
+      "costs": {
+        "grass": 3
+      }
+    },
+    {
+      "id": "cloth",
+      "name": "布",
+      "costs": {
+        "grass_fiber": 5
+      }
+    },
+    {
+      "id": "charcoal",
+      "name": "炭",
+      "costs": {
+        "wood": 2
+      },
+      "requires": "stove"
+    },
+    {
+      "id": "iron_ingot",
+      "name": "鉄インゴット",
+      "costs": {
+        "iron_ore": 2,
+        "charcoal": 1
+      }
+    }
+  ],
+  "items": [
+    {
+      "id": "campfire",
+      "name": "焚き火",
+      "kind": "building",
+      "costs": {
+        "branch": 5,
+        "stone": 3
+      },
+      "footprint": [
+        2,
+        2
+      ],
+      "prerequisite": null,
+      "unlock": null,
+      "note": "最初の目標"
+    },
+    {
+      "id": "grass_bed",
+      "name": "草の寝床",
+      "kind": "furniture",
+      "costs": {
+        "grass": 10
+      },
+      "footprint": [
+        2,
+        1
+      ],
+      "prerequisite": null,
+      "unlock": null,
+      "note": "テント内／小屋内"
+    },
+    {
+      "id": "bed",
+      "name": "ベッド",
+      "kind": "furniture",
+      "costs": {
+        "plank": 4,
+        "grass": 5
+      },
+      "footprint": [
+        2,
+        1
+      ],
+      "prerequisite": null,
+      "unlock": null,
+      "note": "睡眠改善。屋内設置前提"
+    },
+    {
+      "id": "roof_repair",
+      "name": "屋根修理",
+      "kind": "repair",
+      "costs": {
+        "grass": 15,
+        "branch": 5
+      },
+      "footprint": null,
+      "prerequisite": "hunter_hut",
+      "unlock": null,
+      "note": "小屋の雨漏り解消"
+    },
+    {
+      "id": "storage_box",
+      "name": "貯蔵箱",
+      "kind": "furniture",
+      "costs": {
+        "plank": 6
+      },
+      "footprint": [
+        2,
+        1
+      ],
+      "prerequisite": null,
+      "unlock": null,
+      "note": "自動作成の前提"
+    },
+    {
+      "id": "stove",
+      "name": "かまど",
+      "kind": "building",
+      "costs": {
+        "stone": 10,
+        "clay": 5
+      },
+      "footprint": [
+        2,
+        2
+      ],
+      "prerequisite": null,
+      "unlock": null,
+      "note": "料理・炭の前提"
+    },
+    {
+      "id": "fence",
+      "name": "柵（1区画）",
+      "kind": "building",
+      "costs": {
+        "branch": 4,
+        "rope": 1
+      },
+      "footprint": [
+        1,
+        1
+      ],
+      "prerequisite": null,
+      "unlock": null,
+      "note": "襲撃対策"
+    },
+    {
+      "id": "vacant_house",
+      "name": "空き家",
+      "kind": "building",
+      "costs": {
+        "plank": 20,
+        "stone_material": 8,
+        "grass": 20
+      },
+      "footprint": [
+        6,
+        5
+      ],
+      "prerequisite": null,
+      "unlock": null,
+      "note": "移民の前提。完成＋室内ベッド1つで入居可能"
+    },
+    {
+      "id": "lantern",
+      "name": "ランタン",
+      "kind": "item",
+      "costs": {
+        "iron_ingot": 1,
+        "cloth": 1
+      },
+      "footprint": null,
+      "prerequisite": null,
+      "unlock": null,
+      "note": "夜・洞窟"
+    },
+    {
+      "id": "warding_lamp",
+      "name": "魔除けの灯り",
+      "kind": "building",
+      "costs": {
+        "lantern": 1,
+        "monster_material": 1
+      },
+      "footprint": [
+        1,
+        1
+      ],
+      "prerequisite": null,
+      "unlock": null,
+      "note": "作成は職人または主人公"
+    },
+    {
+      "id": "warehouse",
+      "name": "倉庫",
+      "kind": "building",
+      "costs": {
+        "plank": 16,
+        "stone_material": 6
+      },
+      "footprint": [
+        5,
+        4
+      ],
+      "prerequisite": null,
+      "unlock": null,
+      "note": "保管上限+500"
+    },
+    {
+      "id": "well",
+      "name": "井戸",
+      "kind": "building",
+      "costs": {
+        "stone_material": 8,
+        "rope": 2
+      },
+      "footprint": [
+        2,
+        2
+      ],
+      "prerequisite": null,
+      "unlock": null,
+      "note": "水汲みの効率化。桶は消費しない"
+    },
+    {
+      "id": "workshop",
+      "name": "工房",
+      "kind": "building",
+      "costs": {
+        "plank": 24,
+        "stone_material": 8,
+        "grass": 20
+      },
+      "footprint": [
+        6,
+        5
+      ],
+      "prerequisite": null,
+      "unlock": null,
+      "note": "職人の仕事場"
+    },
+    {
+      "id": "kitchen_dining",
+      "name": "厨房・食堂",
+      "kind": "building",
+      "costs": {
+        "plank": 24,
+        "stone_material": 10,
+        "grass": 20
+      },
+      "footprint": [
+        6,
+        5
+      ],
+      "prerequisite": "stove",
+      "unlock": null,
+      "note": "かまど完成後に指示可。かまど機能を内包"
+    },
+    {
+      "id": "bath_house",
+      "name": "風呂小屋",
+      "kind": "building",
+      "costs": {
+        "plank": 16,
+        "stone_material": 6,
+        "grass": 15
+      },
+      "footprint": [
+        6,
+        5
+      ],
+      "prerequisite": null,
+      "unlock": null,
+      "note": "入浴行動"
+    },
+    {
+      "id": "lookout",
+      "name": "見晴らし台",
+      "kind": "building",
+      "costs": {
+        "plank": 12,
+        "rope": 4
+      },
+      "footprint": [
+        3,
+        3
+      ],
+      "prerequisite": null,
+      "unlock": null,
+      "note": "眺める行動・季節行事。拠点の外にも可"
+    },
+    {
+      "id": "gate",
+      "name": "門",
+      "kind": "building",
+      "costs": {
+        "plank": 2,
+        "rope": 1
+      },
+      "footprint": [
+        1,
+        1
+      ],
+      "prerequisite": null,
+      "unlock": null,
+      "note": "柵の囲み判定では閉じているものとして数える"
+    },
+    {
+      "id": "field_plot",
+      "name": "畑（1区画）",
+      "kind": "facility",
+      "costs": {},
+      "footprint": [
+        3,
+        3
+      ],
+      "prerequisite": "hoe",
+      "unlock": null,
+      "note": "材料なし。くわ必須で耕す。種1袋で1種"
+    },
+    {
+      "id": "table",
+      "name": "机",
+      "kind": "furniture",
+      "costs": {
+        "plank": 3
+      },
+      "footprint": [
+        2,
+        1
+      ],
+      "prerequisite": null,
+      "unlock": null,
+      "note": "座って食べる・書き物"
+    },
+    {
+      "id": "chair",
+      "name": "椅子",
+      "kind": "furniture",
+      "costs": {
+        "plank": 2
+      },
+      "footprint": [
+        1,
+        1
+      ],
+      "prerequisite": null,
+      "unlock": null,
+      "note": "食卓・机・ベンチ代わり"
+    },
+    {
+      "id": "dining_table",
+      "name": "食卓",
+      "kind": "furniture",
+      "costs": {
+        "plank": 6
+      },
+      "footprint": [
+        2,
+        1
+      ],
+      "prerequisite": null,
+      "unlock": null,
+      "note": "みんなで食べる行動"
+    },
+    {
+      "id": "bookshelf",
+      "name": "本棚",
+      "kind": "furniture",
+      "costs": {
+        "plank": 6
+      },
+      "footprint": [
+        2,
+        1
+      ],
+      "prerequisite": null,
+      "unlock": null,
+      "note": "読書行動。屋内設置前提"
+    },
+    {
+      "id": "shelf",
+      "name": "棚・箪笥",
+      "kind": "furniture",
+      "costs": {
+        "plank": 5
+      },
+      "footprint": [
+        2,
+        1
+      ],
+      "prerequisite": null,
+      "unlock": null,
+      "note": "しまう・飾る行動"
+    },
+    {
+      "id": "workbench",
+      "name": "作業台",
+      "kind": "furniture",
+      "costs": {
+        "plank": 6
+      },
+      "footprint": [
+        2,
+        1
+      ],
+      "prerequisite": null,
+      "unlock": null,
+      "note": "手仕事・小物の修理の場所"
+    },
+    {
+      "id": "fireplace",
+      "name": "暖炉",
+      "kind": "furniture",
+      "costs": {
+        "stone_material": 8,
+        "clay": 5
+      },
+      "footprint": [
+        2,
+        1
+      ],
+      "prerequisite": null,
+      "unlock": null,
+      "note": "冬のくつろぎ・干す行動。屋内設置前提"
+    },
+    {
+      "id": "clothesline",
+      "name": "物干し",
+      "kind": "furniture",
+      "costs": {
+        "branch": 4,
+        "rope": 2
+      },
+      "footprint": [
+        2,
+        1
+      ],
+      "prerequisite": null,
+      "unlock": null,
+      "note": "洗濯物・干し物を干す行動"
+    },
+    {
+      "id": "drying_rack",
+      "name": "干し棚",
+      "kind": "furniture",
+      "costs": {
+        "branch": 6,
+        "rope": 2
+      },
+      "footprint": [
+        2,
+        1
+      ],
+      "prerequisite": null,
+      "unlock": "autumn_day_1",
+      "note": "保存食づくりの前提（秋に解放）"
+    },
+    {
+      "id": "flower_bed",
+      "name": "花壇",
+      "kind": "furniture",
+      "costs": {
+        "clay": 3
+      },
+      "footprint": [
+        2,
+        1
+      ],
+      "prerequisite": null,
+      "unlock": null,
+      "note": "花を育てる・眺める行動"
+    },
+    {
+      "id": "flower_pot",
+      "name": "植木鉢",
+      "kind": "furniture",
+      "costs": {
+        "clay": 2
+      },
+      "footprint": [
+        1,
+        1
+      ],
+      "prerequisite": null,
+      "unlock": null,
+      "note": "室内の飾り・眺める行動"
+    },
+    {
+      "id": "bathtub",
+      "name": "風呂桶",
+      "kind": "furniture",
+      "costs": {
+        "plank": 6,
+        "rope": 2
+      },
+      "footprint": [
+        2,
+        1
+      ],
+      "prerequisite": null,
+      "unlock": null,
+      "note": "風呂小屋がなくても屋外に置ける"
+    },
+    {
+      "id": "instrument",
+      "name": "楽器（笛・弦）",
+      "kind": "furniture",
+      "costs": {
+        "quality_wood": 2,
+        "rope": 1
+      },
+      "footprint": [
+        1,
+        1
+      ],
+      "prerequisite": null,
+      "unlock": null,
+      "note": "演奏行動。良質な木材は鉄の斧で入手"
+    },
+    {
+      "id": "pet_house",
+      "name": "猫小屋・犬小屋",
+      "kind": "furniture",
+      "costs": {
+        "plank": 4,
+        "grass": 5
+      },
+      "footprint": [
+        2,
+        1
+      ],
+      "prerequisite": null,
+      "unlock": null,
+      "note": "動物が住み着く（拡張）"
+    }
+  ]
+}

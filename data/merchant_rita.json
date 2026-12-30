@@ -1,0 +1,208 @@
+{
+  "source": "docs/森のほとり、灯りの家_詳細仕様書_v1.11.md 付録K",
+  "currency": {
+    "unit": "copper_coin",
+    "silver_coin_in_copper": 10,
+    "silver_is_display_only": true,
+    "starting_copper": 30
+  },
+  "rules": {
+    "fixed_prices": true,
+    "haggling": false,
+    "price_fluctuation": false,
+    "basket_offset_payment": true,
+    "barter_without_money": true,
+    "debt": false,
+    "sells_finished_tools": false,
+    "buyback_cap_copper_per_visit": 200,
+    "buyback_cap_winter_market": null,
+    "first_visit": "spring_day_3",
+    "visit_interval_days": 7,
+    "arrive_minute": 540,
+    "leave_minute": 1080,
+    "order_price_multiplier": 1.5,
+    "order_miss_penalty": false
+  },
+  "buy": [
+    {
+      "id": "soil_potato_seed",
+      "name": "土芋の種（1袋）",
+      "price": 10,
+      "stock": 2,
+      "available": "spring_day_3"
+    },
+    {
+      "id": "greens_seed",
+      "name": "青菜の種（1袋）",
+      "price": 10,
+      "stock": 2,
+      "available": "spring_day_3"
+    },
+    {
+      "id": "pumpkin_seed",
+      "name": "かぼちゃの種（1袋）",
+      "price": 15,
+      "stock": 2,
+      "available": "summer_day_1"
+    },
+    {
+      "id": "akane_root_seed",
+      "name": "あかね根の種（1袋）",
+      "price": 15,
+      "stock": 2,
+      "available": "autumn_day_1"
+    },
+    {
+      "id": "wheat_seed",
+      "name": "麦の種（1袋）",
+      "price": 30,
+      "stock": 2,
+      "available": "year2_spring_day_1_or_winter_with_yona"
+    },
+    {
+      "id": "beans_seed",
+      "name": "豆の種（1袋）",
+      "price": 30,
+      "stock": 2,
+      "available": "year2_spring_day_1_or_winter_with_yona"
+    },
+    {
+      "id": "salt",
+      "name": "塩",
+      "price": 5,
+      "stock": 5,
+      "seasonal_stock_multiplier": {
+        "autumn": 2
+      }
+    },
+    {
+      "id": "sugar",
+      "name": "砂糖",
+      "price": 8,
+      "stock": 3,
+      "note": "リタのみ（任意の広がり）"
+    },
+    {
+      "id": "wood",
+      "name": "木材（補填）",
+      "price": 2,
+      "stock": 10,
+      "seasonal_stock_multiplier": {
+        "winter": 2
+      }
+    },
+    {
+      "id": "stone",
+      "name": "石（補填）",
+      "price": 2,
+      "stock": 10
+    },
+    {
+      "id": "grass",
+      "name": "草（補填）",
+      "price": 2,
+      "stock": 10
+    },
+    {
+      "id": "iron_ore",
+      "name": "鉄鉱石",
+      "price": 12,
+      "stock": 3,
+      "available": "autumn_or_after_2_orders"
+    },
+    {
+      "id": "cloth",
+      "name": "布",
+      "price": 10,
+      "stock": 3,
+      "available": "winter"
+    }
+  ],
+  "sell": [
+    {
+      "id": "wood",
+      "name": "木材",
+      "price": 1
+    },
+    {
+      "id": "stone",
+      "name": "石",
+      "price": 1
+    },
+    {
+      "id": "grass",
+      "name": "草",
+      "price": 1
+    },
+    {
+      "id": "branch",
+      "name": "枝",
+      "price": 1
+    },
+    {
+      "id": "clay",
+      "name": "粘土",
+      "price": 1
+    },
+    {
+      "id": "plank",
+      "name": "板材",
+      "price": 2
+    },
+    {
+      "id": "stone_material",
+      "name": "石材",
+      "price": 2
+    },
+    {
+      "id": "rope",
+      "name": "縄",
+      "price": 2
+    },
+    {
+      "id": "cloth",
+      "name": "布",
+      "price": 4
+    },
+    {
+      "id": "charcoal",
+      "name": "炭",
+      "price": 4
+    },
+    {
+      "id": "crop",
+      "name": "作物1個",
+      "price": 2
+    },
+    {
+      "id": "meal",
+      "name": "料理1食分",
+      "price": 5
+    },
+    {
+      "id": "preserved_food",
+      "name": "保存食1食分",
+      "price": 8
+    },
+    {
+      "id": "honey",
+      "name": "蜂蜜",
+      "price": 10
+    },
+    {
+      "id": "handwork",
+      "name": "手仕事品",
+      "price": 12
+    },
+    {
+      "id": "gem_crystal",
+      "name": "宝石・水晶",
+      "price": 40
+    },
+    {
+      "id": "monster_material",
+      "name": "魔物の素材",
+      "price": 15
+    }
+  ]
+}

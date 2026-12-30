@@ -1,0 +1,271 @@
+{
+  "source": "docs/森のほとり、灯りの家_詳細仕様書_v1.11.md 付録F・マスターテーブル",
+  "ownership": "shared_base_inventory",
+  "rules": {
+    "assign_on_work_start": true,
+    "return_on_finish_or_interrupt": true,
+    "auto_craft": false,
+    "torch_auto_craft_stock_target": 3,
+    "breaks_or_lost": false,
+    "initial_axe_is_shared": true,
+    "sharpened_axe_speed_multiplier": 1.2,
+    "sharpening_is_one_time_event": true,
+    "speed_multipliers": {
+      "no_tool_optional_work": 0.8,
+      "basic_tool": 1.0,
+      "sharpened_axe": 1.2,
+      "iron_or_improved": 1.4,
+      "specialty": 1.5
+    },
+    "small_tool_craft_minutes": 30,
+    "required_work": {
+      "felling": "axe",
+      "large_rock": "pickaxe",
+      "iron_ore": "iron_pickaxe",
+      "tilling": "hoe",
+      "fishing": "fishing_rod",
+      "quality_wood": "iron_axe"
+    },
+    "no_tool_work": [
+      "branch",
+      "grass",
+      "clay",
+      "berries",
+      "mushroom",
+      "herb",
+      "old_nail",
+      "ground_stone",
+      "basic_cooking",
+      "cloth_making",
+      "basic_building"
+    ]
+  },
+  "tools": [
+    {
+      "id": "stone_axe",
+      "name": "石斧",
+      "costs": {
+        "stone": 2,
+        "branch": 1,
+        "rope": 1
+      },
+      "work": "felling",
+      "required_for": [
+        "felling"
+      ],
+      "speed_multiplier": 1.0,
+      "consumable": false,
+      "craft_place": "anywhere",
+      "auto_craft": false
+    },
+    {
+      "id": "iron_axe",
+      "name": "鉄の斧",
+      "costs": {
+        "iron_ingot": 2,
+        "wood": 1
+      },
+      "work": "felling",
+      "required_for": [
+        "felling",
+        "quality_wood"
+      ],
+      "speed_multiplier": 1.4,
+      "consumable": false,
+      "craft_place": "stove",
+      "auto_craft": false
+    },
+    {
+      "id": "stone_pickaxe",
+      "name": "石のつるはし",
+      "costs": {
+        "stone": 2,
+        "branch": 1,
+        "rope": 1
+      },
+      "work": "mining",
+      "required_for": [
+        "large_rock"
+      ],
+      "speed_multiplier": 1.0,
+      "consumable": false,
+      "craft_place": "anywhere",
+      "auto_craft": false
+    },
+    {
+      "id": "iron_pickaxe",
+      "name": "鉄のつるはし",
+      "costs": {
+        "iron_ingot": 2,
+        "wood": 1
+      },
+      "work": "mining",
+      "required_for": [
+        "large_rock",
+        "iron_ore"
+      ],
+      "speed_multiplier": 1.4,
+      "consumable": false,
+      "craft_place": "stove",
+      "auto_craft": false
+    },
+    {
+      "id": "sickle",
+      "name": "鎌",
+      "costs": {
+        "stone": 1,
+        "branch": 1
+      },
+      "work": "harvesting_grass",
+      "required_for": [],
+      "speed_multiplier": 1.0,
+      "consumable": false,
+      "craft_place": "anywhere",
+      "auto_craft": false
+    },
+    {
+      "id": "hoe",
+      "name": "くわ",
+      "costs": {
+        "wood": 1,
+        "stone": 1
+      },
+      "work": "tilling",
+      "required_for": [
+        "tilling"
+      ],
+      "speed_multiplier": 1.0,
+      "consumable": false,
+      "craft_place": "anywhere",
+      "auto_craft": false
+    },
+    {
+      "id": "fishing_rod",
+      "name": "釣り竿",
+      "costs": {
+        "branch": 1,
+        "rope": 1
+      },
+      "work": "fishing",
+      "required_for": [
+        "fishing"
+      ],
+      "speed_multiplier": 1.0,
+      "consumable": false,
+      "craft_place": "anywhere",
+      "auto_craft": false
+    },
+    {
+      "id": "bucket",
+      "name": "桶",
+      "costs": {
+        "plank": 2,
+        "rope": 1
+      },
+      "work": "water_carrying",
+      "required_for": [],
+      "speed_multiplier": 1.0,
+      "consumable": false,
+      "craft_place": "anywhere",
+      "auto_craft": false
+    },
+    {
+      "id": "torch",
+      "name": "松明",
+      "costs": {
+        "branch": 1,
+        "grass": 2
+      },
+      "work": "lighting",
+      "required_for": [],
+      "speed_multiplier": 1.0,
+      "consumable": true,
+      "craft_place": "anywhere",
+      "auto_craft": true
+    },
+    {
+      "id": "boots",
+      "name": "長靴",
+      "costs": {
+        "cloth": 2,
+        "rope": 1
+      },
+      "work": "marsh_walking",
+      "required_for": [],
+      "speed_multiplier": 1.0,
+      "consumable": false,
+      "craft_place": "anywhere",
+      "auto_craft": false
+    },
+    {
+      "id": "bow",
+      "name": "弓",
+      "costs": {
+        "quality_wood": 1,
+        "rope": 1
+      },
+      "work": "hunting",
+      "required_for": [],
+      "speed_multiplier": 1.0,
+      "consumable": false,
+      "craft_place": "anywhere",
+      "auto_craft": false
+    },
+    {
+      "id": "kitchen_knife",
+      "name": "包丁",
+      "costs": {
+        "stone": 1,
+        "branch": 1
+      },
+      "work": "cooking",
+      "required_for": [],
+      "speed_multiplier": 1.0,
+      "consumable": false,
+      "craft_place": "anywhere",
+      "auto_craft": false
+    },
+    {
+      "id": "iron_kitchen_knife",
+      "name": "鉄の包丁",
+      "costs": {
+        "iron_ingot": 1,
+        "wood": 1
+      },
+      "work": "cooking",
+      "required_for": [],
+      "speed_multiplier": 1.4,
+      "consumable": false,
+      "craft_place": "stove",
+      "auto_craft": false
+    },
+    {
+      "id": "sewing_tools",
+      "name": "裁縫道具",
+      "costs": {
+        "iron_ingot": 1,
+        "cloth": 1
+      },
+      "work": "sewing",
+      "required_for": [],
+      "speed_multiplier": 1.4,
+      "consumable": false,
+      "craft_place": "stove",
+      "auto_craft": false
+    },
+    {
+      "id": "carpentry_tools",
+      "name": "大工道具",
+      "costs": {
+        "iron_ingot": 1,
+        "wood": 2
+      },
+      "work": "building",
+      "required_for": [],
+      "speed_multiplier": 1.4,
+      "consumable": false,
+      "craft_place": "stove",
+      "auto_craft": false
+    }
+  ]
+}

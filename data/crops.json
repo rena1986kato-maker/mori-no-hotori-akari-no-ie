@@ -1,0 +1,95 @@
+{
+  "source": "docs/森のほとり、灯りの家_詳細仕様書_v1.11.md 付録J",
+  "rules": {
+    "plot_tiles": [
+      3,
+      3
+    ],
+    "seed_bags_per_plot": 1,
+    "yield_item_is_one_meal": true,
+    "out_of_season_speed_multiplier": 0.5,
+    "winter_growth": "stopped_not_withered",
+    "spoils": false,
+    "watering_speed_multiplier_that_day": 1.5,
+    "watering_optional": true,
+    "fertilizer_or_rotation": false,
+    "seed_bag_returned_on_harvest": 1,
+    "yona": {
+      "yield_multiplier": 1.5,
+      "growth_days_multiplier": 0.8,
+      "min_growth_days": 4,
+      "extra_seed_bag_returned": 1
+    }
+  },
+  "crops": [
+    {
+      "id": "soil_potato",
+      "name": "土芋",
+      "seasons": [
+        "spring",
+        "summer"
+      ],
+      "growth_days": 10,
+      "yield": 8,
+      "seed_source": "ruined_field_or_rita",
+      "note": "主食向きの基本作物。保存食（干し芋）にできる"
+    },
+    {
+      "id": "greens",
+      "name": "青菜",
+      "seasons": [
+        "spring",
+        "autumn"
+      ],
+      "growth_days": 6,
+      "yield": 8,
+      "seed_source": "rita_from_spring_day_3",
+      "note": "早く育つ。夏は適期外"
+    },
+    {
+      "id": "pumpkin",
+      "name": "かぼちゃ",
+      "seasons": [
+        "summer"
+      ],
+      "growth_days": 14,
+      "yield": 10,
+      "seed_source": "rita_from_summer_day_1",
+      "note": "収穫量が多い。保存食向き"
+    },
+    {
+      "id": "akane_root",
+      "name": "あかね根",
+      "seasons": [
+        "autumn"
+      ],
+      "growth_days": 12,
+      "yield": 8,
+      "seed_source": "rita_from_autumn_day_1",
+      "note": "根菜。冬を越えて春に収穫してもよい"
+    },
+    {
+      "id": "wheat",
+      "name": "麦",
+      "seasons": [
+        "spring"
+      ],
+      "growth_days": 28,
+      "yield": 16,
+      "seed_source": "rita_or_sana_from_year2_spring_day_1",
+      "note": "1季節かかるが収穫量は最大"
+    },
+    {
+      "id": "beans",
+      "name": "豆",
+      "seasons": [
+        "spring",
+        "summer"
+      ],
+      "growth_days": 18,
+      "yield": 12,
+      "seed_source": "rita_or_sana_from_year2_spring_day_1",
+      "note": "保存食向き。ヨナがいると冬に前倒し入手可"
+    }
+  ]
+}

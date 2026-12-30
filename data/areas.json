@@ -1,0 +1,46 @@
+{
+  "source": "docs/森のほとり、灯りの家_詳細仕様書_v1.11.md 付録G",
+  "rules": {
+    "max_distance": 3,
+    "total_areas_min": 12,
+    "total_areas_max": 15,
+    "exits_per_area_min": 2,
+    "exits_per_area_max": 4,
+    "gathering_area_min_exits": 2,
+    "states": [
+      "undiscovered",
+      "known",
+      "visited"
+    ],
+    "survey_signpost_minutes": 30,
+    "initial_known_areas": [
+      "base",
+      "bright_forest"
+    ],
+    "gathering_requires_visited": true,
+    "one_way_minutes_by_distance": {
+      "1": 45,
+      "2": 90,
+      "3": 135
+    },
+    "snow_travel_multiplier": 1.25,
+    "shortcut": {
+      "unlock": "buildings_5_or_more",
+      "saving_minutes": 30,
+      "applies_from_distance": 2
+    },
+    "return_by_minute": 1080,
+    "emergency_return_by_minute": 1260,
+    "carry_capacity": 5,
+    "cart_capacity": 15,
+    "lost_on_return_min_distance": 2,
+    "lost_delay_minutes": 30,
+    "houses_only_at_base": true,
+    "outside_base_allowed": [
+      "field_plot",
+      "warding_lamp",
+      "lookout",
+      "signpost"
+    ]
+  }
+}

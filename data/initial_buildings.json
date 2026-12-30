@@ -1,0 +1,13 @@
+{
+  "buildings": [
+    {
+      "id": "hunter_hut",
+      "kind": "hut",
+      "name": "猟師小屋",
+      "anchor": [36, 27],
+      "footprint": [6, 5],
+      "is_room": true,
+      "roof_repaired": false
+    }
+  ]
+}

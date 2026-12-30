@@ -1,0 +1,13 @@
+# Godot editor and import cache
+.godot/
+.import/
+
+# Exported builds
+export.cfg
+export_presets.cfg
+build/
+exports/
+
+# Local logs and temporary files
+*.log
+*.tmp

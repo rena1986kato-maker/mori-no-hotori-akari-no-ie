@@ -1,0 +1,200 @@
+{
+  "resources": [
+    {
+      "id": "tree_01",
+      "kind": "tree",
+      "item_id": "wood",
+      "name": "木材",
+      "tile": [
+        10,
+        12
+      ],
+      "amount": 5,
+      "max_amount": 5,
+      "respawn_days": 7,
+      "blocks_movement": true
+    },
+    {
+      "id": "tree_02",
+      "kind": "tree",
+      "item_id": "wood",
+      "name": "木材",
+      "tile": [
+        18,
+        20
+      ],
+      "amount": 5,
+      "max_amount": 5,
+      "respawn_days": 7,
+      "blocks_movement": true
+    },
+    {
+      "id": "tree_03",
+      "kind": "tree",
+      "item_id": "wood",
+      "name": "木材",
+      "tile": [
+        30,
+        10
+      ],
+      "amount": 5,
+      "max_amount": 5,
+      "respawn_days": 7,
+      "blocks_movement": true
+    },
+    {
+      "id": "branch_01",
+      "kind": "branch",
+      "item_id": "branch",
+      "name": "枝",
+      "tile": [
+        12,
+        26
+      ],
+      "amount": 6,
+      "max_amount": 6,
+      "respawn_days": 2,
+      "blocks_movement": false
+    },
+    {
+      "id": "branch_02",
+      "kind": "branch",
+      "item_id": "branch",
+      "name": "枝",
+      "tile": [
+        35,
+        19
+      ],
+      "amount": 6,
+      "max_amount": 6,
+      "respawn_days": 2,
+      "blocks_movement": false
+    },
+    {
+      "id": "stone_01",
+      "kind": "stone",
+      "item_id": "stone",
+      "name": "石",
+      "tile": [
+        58,
+        17
+      ],
+      "amount": 7,
+      "max_amount": 7,
+      "respawn_days": 1,
+      "blocks_movement": true
+    },
+    {
+      "id": "stone_02",
+      "kind": "stone",
+      "item_id": "stone",
+      "name": "石",
+      "tile": [
+        58,
+        31
+      ],
+      "amount": 7,
+      "max_amount": 7,
+      "respawn_days": 1,
+      "blocks_movement": true
+    },
+    {
+      "id": "grass_01",
+      "kind": "grass",
+      "item_id": "grass",
+      "name": "草",
+      "tile": [
+        44,
+        49
+      ],
+      "amount": 16,
+      "max_amount": 16,
+      "respawn_days": 2,
+      "blocks_movement": false
+    },
+    {
+      "id": "grass_02",
+      "kind": "grass",
+      "item_id": "grass",
+      "name": "草",
+      "tile": [
+        53,
+        55
+      ],
+      "amount": 16,
+      "max_amount": 16,
+      "respawn_days": 2,
+      "blocks_movement": false
+    },
+    {
+      "id": "clay_01",
+      "kind": "clay",
+      "item_id": "clay",
+      "name": "粘土",
+      "tile": [
+        12,
+        38
+      ],
+      "amount": 3,
+      "max_amount": 3,
+      "respawn_days": 3,
+      "blocks_movement": false
+    },
+    {
+      "id": "clay_02",
+      "kind": "clay",
+      "item_id": "clay",
+      "name": "粘土",
+      "tile": [
+        42,
+        38
+      ],
+      "amount": 3,
+      "max_amount": 3,
+      "respawn_days": 3,
+      "blocks_movement": false
+    },
+    {
+      "id": "clay_03",
+      "kind": "clay",
+      "item_id": "clay",
+      "name": "粘土",
+      "tile": [
+        70,
+        38
+      ],
+      "amount": 3,
+      "max_amount": 3,
+      "respawn_days": 3,
+      "blocks_movement": false
+    },
+    {
+      "id": "berries_01",
+      "kind": "berries",
+      "item_id": "berries",
+      "name": "木の実",
+      "tile": [
+        20,
+        16
+      ],
+      "amount": 6,
+      "max_amount": 6,
+      "respawn_days": 3,
+      "blocks_movement": false
+    },
+    {
+      "id": "berries_02",
+      "kind": "berries",
+      "item_id": "berries",
+      "name": "木の実",
+      "tile": [
+        33,
+        15
+      ],
+      "amount": 6,
+      "max_amount": 6,
+      "respawn_days": 3,
+      "blocks_movement": false
+    }
+  ]
+}

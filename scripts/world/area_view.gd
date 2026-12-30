@@ -1,0 +1,483 @@
+extends Node2D
+
+signal state_changed
+
+const LAYOUT_PATH := "res://data/initial_area.json"
+const RESOURCE_PATH := "res://data/initial_resources.json"
+const BUILDING_PATH := "res://data/initial_buildings.json"
+const RESOURCE_MARKER_SCRIPT := preload("res://scripts/world/resource_marker.gd")
+const PLACEABLE_MARKER_SCRIPT := preload("res://scripts/world/placeable_marker.gd")
+const PREVIEW_SCRIPT := preload("res://scripts/world/placement_preview.gd")
+
+var tile_size: int = 32
+var map_width: int = 0
+var map_height: int = 0
+var _tile_types: Array[String] = []
+var _astar := AStarGrid2D.new()
+var _resources: Array[Dictionary] = []
+var _resources_by_id: Dictionary = {}
+var _blocked_resource_cells: Dictionary = {}
+var _resource_cells: Dictionary = {}
+var _buildings: Array[Dictionary] = []
+var _objects: Array[Dictionary] = []
+var _markers: Dictionary = {}
+var _object_layer: Node2D
+var _preview: Node2D
+
+const TILE_COLORS := {
+	"meadow": Color("71885b"),
+	"forest": Color("526c4b"),
+	"dark_forest": Color("344b3b"),
+	"rock": Color("77786c"),
+	"river": Color("527f91"),
+	"shallow": Color("739cab"),
+}
+
+func _ready() -> void:
+	_load_layout()
+	_load_resources()
+	_load_buildings()
+	_build_tile_map()
+	_build_navigation()
+	_build_resource_markers()
+	_build_object_markers()
+	_build_placement_preview()
+
+func _load_layout() -> void:
+	var file := FileAccess.open(LAYOUT_PATH, FileAccess.READ)
+	if file == null:
+		push_error("初期エリアデータを開けない: " + LAYOUT_PATH)
+		return
+	var data = JSON.parse_string(file.get_as_text())
+	if not data is Dictionary:
+		push_error("初期エリアデータの形式が正しくない")
+		return
+	tile_size = int(data.get("tile_size", 32))
+	map_width = int(data.get("width", 80))
+	map_height = int(data.get("height", 80))
+	_tile_types.resize(map_width * map_height)
+	_tile_types.fill("meadow")
+	for zone in data.get("zones", []):
+		var rect: Array = zone.get("rect", [])
+		if rect.size() != 4:
+			continue
+		var zone_type := str(zone.get("type", "meadow"))
+		for y in range(int(rect[1]), int(rect[1]) + int(rect[3])):
+			for x in range(int(rect[0]), int(rect[0]) + int(rect[2])):
+				if is_tile_in_bounds(Vector2i(x, y)):
+					_tile_types[y * map_width + x] = zone_type
+
+func _load_resources() -> void:
+	var file := FileAccess.open(RESOURCE_PATH, FileAccess.READ)
+	if file == null:
+		push_error("初期資源データを開けない: " + RESOURCE_PATH)
+		return
+	var data = JSON.parse_string(file.get_as_text())
+	if not data is Dictionary:
+		push_error("初期資源データの形式が正しくない")
+		return
+	for source_data in data.get("resources", []):
+		var resource: Dictionary = source_data.duplicate(true)
+		var tile: Array = resource.get("tile", [])
+		if tile.size() != 2:
+			continue
+		resource["amount"] = int(resource.get("amount", 0))
+		_resources.append(resource)
+		_resources_by_id[str(resource.get("id", ""))] = resource
+		var cell := Vector2i(int(tile[0]), int(tile[1]))
+		if resource["amount"] > 0:
+			_resource_cells[cell] = str(resource.get("id", ""))
+		if bool(resource.get("blocks_movement", false)) and resource["amount"] > 0:
+			_blocked_resource_cells[cell] = true
+
+func _load_buildings() -> void:
+	var file := FileAccess.open(BUILDING_PATH, FileAccess.READ)
+	if file == null:
+		push_error("初期建物データを開けない: " + BUILDING_PATH)
+		return
+	var data = JSON.parse_string(file.get_as_text())
+	if not data is Dictionary:
+		push_error("初期建物データの形式が正しくない")
+		return
+	for building_data in data.get("buildings", []):
+		var building: Dictionary = building_data.duplicate(true)
+		_buildings.append(building)
+
+func _build_tile_map() -> void:
+	var tile_set := TileSet.new()
+	tile_set.tile_size = Vector2i(tile_size, tile_size)
+	var source_ids: Dictionary = {}
+	var next_source_id := 0
+	for tile_type in TILE_COLORS:
+		var image := Image.create(tile_size, tile_size, false, Image.FORMAT_RGBA8)
+		image.fill(TILE_COLORS[tile_type])
+		var source := TileSetAtlasSource.new()
+		source.texture = ImageTexture.create_from_image(image)
+		source.texture_region_size = Vector2i(tile_size, tile_size)
+		source.create_tile(Vector2i.ZERO)
+		tile_set.add_source(source, next_source_id)
+		source_ids[tile_type] = next_source_id
+		next_source_id += 1
+	var layer := TileMapLayer.new()
+	layer.name = "GroundLayer"
+	layer.tile_set = tile_set
+	layer.z_index = -10
+	add_child(layer)
+	for y in range(map_height):
+		for x in range(map_width):
+			var tile_type: String = _tile_types[y * map_width + x]
+			layer.set_cell(Vector2i(x, y), int(source_ids.get(tile_type, source_ids["meadow"])), Vector2i.ZERO)
+
+func _build_navigation() -> void:
+	_astar.region = Rect2i(Vector2i.ZERO, Vector2i(map_width, map_height))
+	_astar.cell_size = Vector2(tile_size, tile_size)
+	_astar.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_NEVER
+	_astar.update()
+	for y in range(map_height):
+		for x in range(map_width):
+			var cell := Vector2i(x, y)
+			_astar.set_point_solid(cell, not is_tile_walkable(cell))
+
+func _build_resource_markers() -> void:
+	var marker_layer := Node2D.new()
+	marker_layer.name = "ResourceMarkers"
+	marker_layer.z_index = 1
+	add_child(marker_layer)
+	for resource in _resources:
+		var marker := Node2D.new()
+		marker.set_script(RESOURCE_MARKER_SCRIPT)
+		var tile: Array = resource["tile"]
+		marker.position = tile_center(Vector2i(int(tile[0]), int(tile[1])))
+		marker.configure(resource, tile_size)
+		marker_layer.add_child(marker)
+		_markers[str(resource["id"])] = marker
+
+func _build_object_markers() -> void:
+	var marker_layer := Node2D.new()
+	marker_layer.name = "ObjectMarkers"
+	marker_layer.z_index = 2
+	add_child(marker_layer)
+	_object_layer = marker_layer
+	for building in _buildings:
+		_add_object_marker(marker_layer, building)
+	for object_data in _objects:
+		_add_object_marker(marker_layer, object_data)
+
+func _add_object_marker(marker_layer: Node2D, data: Dictionary) -> void:
+	var marker := Node2D.new()
+	marker.name = str(data.get("id", "Object"))
+	marker.set_script(PLACEABLE_MARKER_SCRIPT)
+	var anchor: Array = data.get("anchor", [0, 0])
+	marker.position = Vector2(int(anchor[0]), int(anchor[1])) * tile_size
+	marker.configure(data, tile_size)
+	marker_layer.add_child(marker)
+	_markers[str(data.get("id", ""))] = marker
+
+func _build_placement_preview() -> void:
+	_preview = Node2D.new()
+	_preview.name = "PlacementPreview"
+	_preview.set_script(PREVIEW_SCRIPT)
+	_preview.tile_size = tile_size
+	_preview.z_index = 3
+	add_child(_preview)
+
+func is_tile_in_bounds(cell: Vector2i) -> bool:
+	return cell.x >= 0 and cell.y >= 0 and cell.x < map_width and cell.y < map_height
+
+func _base_tile_walkable(cell: Vector2i) -> bool:
+	if not is_tile_in_bounds(cell):
+		return false
+	var tile_type: String = _tile_types[cell.y * map_width + cell.x]
+	return tile_type != "river" and tile_type != "rock"
+
+func _room_wall_blocks(building: Dictionary, cell: Vector2i) -> bool:
+	var anchor_data: Array = building.get("anchor", [])
+	var size_data: Array = building.get("footprint", [])
+	if anchor_data.size() != 2 or size_data.size() != 2:
+		return false
+	var anchor := Vector2i(int(anchor_data[0]), int(anchor_data[1]))
+	var size := Vector2i(int(size_data[0]), int(size_data[1]))
+	if cell.x < anchor.x or cell.y < anchor.y or cell.x >= anchor.x + size.x or cell.y >= anchor.y + size.y:
+		return false
+	if not bool(building.get("is_room", false)):
+		return true
+	var door := Vector2i(anchor.x + floori(float(size.x) / 2.0), anchor.y + size.y - 1)
+	if cell == door:
+		return false
+	return cell.x == anchor.x or cell.y == anchor.y or cell.x == anchor.x + size.x - 1 or cell.y == anchor.y + size.y - 1
+
+func _building_blocks(cell: Vector2i) -> bool:
+	for building in _buildings:
+		if _room_wall_blocks(building, cell):
+			return true
+	for object_data in _objects:
+		var anchor_data: Array = object_data.get("anchor", [])
+		var size_data: Array = object_data.get("footprint", [])
+		if anchor_data.size() != 2 or size_data.size() != 2:
+			continue
+		var anchor := Vector2i(int(anchor_data[0]), int(anchor_data[1]))
+		var size := Vector2i(int(size_data[0]), int(size_data[1]))
+		if cell.x >= anchor.x and cell.y >= anchor.y and cell.x < anchor.x + size.x and cell.y < anchor.y + size.y:
+			return true
+	return false
+
+func is_tile_walkable(cell: Vector2i) -> bool:
+	if not _base_tile_walkable(cell):
+		return false
+	if _blocked_resource_cells.has(cell) or _building_blocks(cell):
+		return false
+	return true
+
+func is_indoor(cell: Vector2i) -> bool:
+	for building in _buildings:
+		if not bool(building.get("is_room", false)):
+			continue
+		var anchor_data: Array = building.get("anchor", [])
+		var size_data: Array = building.get("footprint", [])
+		var anchor := Vector2i(int(anchor_data[0]), int(anchor_data[1]))
+		var size := Vector2i(int(size_data[0]), int(size_data[1]))
+		if cell.x > anchor.x and cell.y > anchor.y and cell.x < anchor.x + size.x - 1 and cell.y < anchor.y + size.y - 1:
+			return true
+	return false
+
+func is_sheltered(cell: Vector2i) -> bool:
+	for building in _buildings:
+		if not bool(building.get("is_room", false)) or not bool(building.get("roof_repaired", false)):
+			continue
+		var anchor_data: Array = building.get("anchor", [])
+		var size_data: Array = building.get("footprint", [])
+		var anchor := Vector2i(int(anchor_data[0]), int(anchor_data[1]))
+		var size := Vector2i(int(size_data[0]), int(size_data[1]))
+		if cell.x > anchor.x and cell.y > anchor.y and cell.x < anchor.x + size.x - 1 and cell.y < anchor.y + size.y - 1:
+			return true
+	return false
+
+func world_to_tile(world_position: Vector2) -> Vector2i:
+	return Vector2i(floori(world_position.x / tile_size), floori(world_position.y / tile_size))
+
+func tile_center(cell: Vector2i) -> Vector2:
+	return Vector2(cell) * tile_size + Vector2.ONE * (tile_size * 0.5)
+
+func find_path(start: Vector2i, target: Vector2i) -> Array[Vector2i]:
+	if not is_tile_walkable(start) or not is_tile_walkable(target):
+		return []
+	var result: Array[Vector2i] = []
+	for cell in _astar.get_id_path(start, target):
+		result.append(cell)
+	return result
+
+func get_resource_at(local_position: Vector2) -> Dictionary:
+	var closest: Dictionary = {}
+	var closest_distance := 23.0
+	for resource in _resources:
+		if int(resource.get("amount", 0)) <= 0:
+			continue
+		var tile: Array = resource["tile"]
+		var center := tile_center(Vector2i(int(tile[0]), int(tile[1])))
+		var distance := center.distance_to(local_position)
+		if distance <= closest_distance:
+			closest = resource
+			closest_distance = distance
+	return closest
+
+func get_resource_work_tile(resource_id: String, start: Vector2i) -> Vector2i:
+	if not _resources_by_id.has(resource_id):
+		return Vector2i(-1, -1)
+	var resource: Dictionary = _resources_by_id[resource_id]
+	var tile: Array = resource["tile"]
+	var resource_cell := Vector2i(int(tile[0]), int(tile[1]))
+	if is_tile_walkable(resource_cell):
+		return resource_cell
+	for radius in range(1, maxi(map_width, map_height)):
+		var candidates: Array[Vector2i] = []
+		for y in range(maxi(0, resource_cell.y - radius), mini(map_height, resource_cell.y + radius + 1)):
+			for x in range(maxi(0, resource_cell.x - radius), mini(map_width, resource_cell.x + radius + 1)):
+				if maxi(absi(x - resource_cell.x), absi(y - resource_cell.y)) != radius:
+					continue
+				var candidate := Vector2i(x, y)
+				if is_tile_walkable(candidate) and not find_path(start, candidate).is_empty():
+					candidates.append(candidate)
+		if not candidates.is_empty():
+			candidates.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+				return a.distance_squared_to(start) < b.distance_squared_to(start)
+			)
+			return candidates[0]
+	return Vector2i(-1, -1)
+
+func get_resource_remaining(resource_id: String) -> int:
+	if not _resources_by_id.has(resource_id):
+		return 0
+	return int(_resources_by_id[resource_id].get("amount", 0))
+
+func harvest_one(resource_id: String, day_index: int = 0) -> Dictionary:
+	if not _resources_by_id.has(resource_id):
+		return {}
+	var resource: Dictionary = _resources_by_id[resource_id]
+	var remaining := int(resource.get("amount", 0))
+	if remaining <= 0:
+		return {}
+	remaining -= 1
+	resource["amount"] = remaining
+	var marker: Node2D = _markers.get(resource_id)
+	if is_instance_valid(marker):
+		marker.update_amount(remaining)
+	if remaining == 0:
+		var tile: Array = resource["tile"]
+		var cell := Vector2i(int(tile[0]), int(tile[1]))
+		resource["respawn_at_day"] = day_index + int(resource.get("respawn_days", 0))
+		_resource_cells.erase(cell)
+		_blocked_resource_cells.erase(cell)
+		_astar.set_point_solid(cell, _building_blocks(cell))
+	state_changed.emit()
+	return {"item_id": str(resource.get("item_id", "")), "name": str(resource.get("name", "")), "amount": 1, "remaining": remaining}
+
+func get_building_at(local_position: Vector2) -> Dictionary:
+	var cell := world_to_tile(local_position)
+	for building in _buildings:
+		var anchor_data: Array = building.get("anchor", [])
+		var size_data: Array = building.get("footprint", [])
+		var anchor := Vector2i(int(anchor_data[0]), int(anchor_data[1]))
+		var size := Vector2i(int(size_data[0]), int(size_data[1]))
+		if cell.x >= anchor.x and cell.y >= anchor.y and cell.x < anchor.x + size.x and cell.y < anchor.y + size.y:
+			return building
+	return {}
+
+func repair_roof(building_id: String) -> bool:
+	for building in _buildings:
+		if str(building.get("id", "")) == building_id and not bool(building.get("roof_repaired", false)):
+			building["roof_repaired"] = true
+			var marker: Node2D = _markers.get(building_id)
+			if is_instance_valid(marker):
+				marker.update_data("roof_repaired", true)
+			state_changed.emit()
+			return true
+	return false
+
+func can_place_object(recipe: Dictionary, anchor: Vector2i) -> bool:
+	var size_data: Array = recipe.get("footprint", [])
+	if size_data.size() != 2:
+		return false
+	var size := Vector2i(int(size_data[0]), int(size_data[1]))
+	if size.x <= 0 or size.y <= 0:
+		return false
+	for y in range(anchor.y, anchor.y + size.y):
+		for x in range(anchor.x, anchor.x + size.x):
+			var cell := Vector2i(x, y)
+			if not is_tile_in_bounds(cell) or not _base_tile_walkable(cell):
+				return false
+			if _resource_cells.has(cell) or _building_blocks(cell):
+				return false
+			if bool(recipe.get("requires_indoors", false)) and not is_indoor(cell):
+				return false
+	var kind := str(recipe.get("object_kind", ""))
+	if kind in ["campfire", "stove", "storage_box"]:
+		var door_cell := Vector2i(anchor.x + floori(float(size.x) / 2.0), anchor.y + size.y)
+		if not is_tile_walkable(door_cell):
+			return false
+	return true
+
+func place_object(recipe: Dictionary, anchor: Vector2i) -> bool:
+	if not can_place_object(recipe, anchor):
+		return false
+	var size_data: Array = recipe["footprint"]
+	var object_data := {
+		"id": "placed_%d" % (_objects.size() + 1),
+		"kind": str(recipe.get("object_kind", "")),
+		"name": str(recipe.get("name", "")),
+		"anchor": [anchor.x, anchor.y],
+		"footprint": [int(size_data[0]), int(size_data[1])],
+		"is_room": false
+	}
+	_objects.append(object_data)
+	var layer: Node2D = get_node("ObjectMarkers")
+	_add_object_marker(layer, object_data)
+	for y in range(anchor.y, anchor.y + int(size_data[1])):
+		for x in range(anchor.x, anchor.x + int(size_data[0])):
+			_astar.set_point_solid(Vector2i(x, y), true)
+	state_changed.emit()
+	return true
+
+func show_placement_preview(anchor: Vector2i, recipe: Dictionary) -> void:
+	if _preview == null or recipe.get("footprint", []).size() != 2:
+		return
+	var size_data: Array = recipe["footprint"]
+	_preview.show_preview(anchor, Vector2i(int(size_data[0]), int(size_data[1])), can_place_object(recipe, anchor))
+
+func hide_placement_preview() -> void:
+	if is_instance_valid(_preview):
+		_preview.hide_preview()
+
+func is_near_fire(cell: Vector2i, radius: int) -> bool:
+	for object_data in _objects:
+		if str(object_data.get("kind", "")) != "campfire":
+			continue
+		var anchor_data: Array = object_data.get("anchor", [])
+		var size_data: Array = object_data.get("footprint", [])
+		var anchor := Vector2i(int(anchor_data[0]), int(anchor_data[1]))
+		var size := Vector2i(int(size_data[0]), int(size_data[1]))
+		var nearest_x := clampi(cell.x, anchor.x, anchor.x + size.x - 1)
+		var nearest_y := clampi(cell.y, anchor.y, anchor.y + size.y - 1)
+		if absi(cell.x - nearest_x) + absi(cell.y - nearest_y) <= radius:
+			return true
+	return false
+
+func get_building_snapshot() -> Array[Dictionary]:
+	return _buildings.duplicate(true)
+
+func get_object_snapshot() -> Array[Dictionary]:
+	return _objects.duplicate(true)
+
+func sync_state_from(source: Node2D) -> void:
+	for resource_id in _resources_by_id:
+		var amount: int = source.get_resource_remaining(str(resource_id))
+		var resource: Dictionary = _resources_by_id[resource_id]
+		resource["amount"] = amount
+		var tile: Array = resource["tile"]
+		var cell := Vector2i(int(tile[0]), int(tile[1]))
+		if amount > 0:
+			_resource_cells[cell] = str(resource_id)
+			if bool(resource.get("blocks_movement", false)):
+				_blocked_resource_cells[cell] = true
+		else:
+			_resource_cells.erase(cell)
+			_blocked_resource_cells.erase(cell)
+		var resource_marker: Node2D = _markers.get(str(resource_id))
+		if is_instance_valid(resource_marker):
+			resource_marker.update_amount(amount)
+	_buildings = source.get_building_snapshot()
+	for building in _buildings:
+		var building_id := str(building.get("id", ""))
+		var building_marker: Node2D = _markers.get(building_id)
+		if is_instance_valid(building_marker):
+			building_marker.update_data("roof_repaired", bool(building.get("roof_repaired", false)))
+	for child in _object_layer.get_children():
+		if child.name.begins_with("placed_"):
+			_markers.erase(child.name)
+			child.queue_free()
+	_objects = source.get_object_snapshot()
+	for object_data in _objects:
+		_add_object_marker(_object_layer, object_data)
+	_build_navigation()
+
+func advance_day(day_index: int) -> void:
+	var did_respawn := false
+	for resource_id in _resources_by_id:
+		var resource: Dictionary = _resources_by_id[resource_id]
+		var respawn_day := int(resource.get("respawn_at_day", -1))
+		if int(resource.get("amount", 0)) > 0 or respawn_day < 0 or day_index < respawn_day:
+			continue
+		var amount := int(resource.get("max_amount", 1))
+		resource["amount"] = amount
+		resource["respawn_at_day"] = -1
+		var tile: Array = resource["tile"]
+		var cell := Vector2i(int(tile[0]), int(tile[1]))
+		_resource_cells[cell] = str(resource_id)
+		if bool(resource.get("blocks_movement", false)):
+			_blocked_resource_cells[cell] = true
+		var marker: Node2D = _markers.get(str(resource_id))
+		if is_instance_valid(marker):
+			marker.update_amount(amount)
+		did_respawn = true
+	if did_respawn:
+		_build_navigation()
+		state_changed.emit()

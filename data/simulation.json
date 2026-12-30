@@ -1,0 +1,27 @@
+{
+  "clock": {
+    "start_minute": 360,
+    "game_minutes_per_real_second": 2.0,
+    "fast_forward_multiplier": 3.0,
+    "days_per_season": 28
+  },
+  "needs": {
+    "start": { "fullness": 100.0, "energy": 100.0, "body_temperature": 80.0 },
+    "thresholds": { "eat": 40.0, "sleep": 25.0, "warm": 35.0, "hunger_warning": 10.0 },
+    "rates_per_game_hour": {
+      "fullness_loss_awake": 6.0,
+      "energy_loss_working": 5.0,
+      "energy_loss_living": 2.0,
+      "energy_gain_sleeping": 15.0,
+      "body_temperature_loss_spring_night": 4.0,
+      "body_temperature_gain_indoors": 10.0,
+      "body_temperature_gain_near_fire": 20.0
+    },
+    "meal_recovery": 35.0,
+    "meal_windows": [
+      { "id": "breakfast", "start": 360, "end": 540 },
+      { "id": "lunch", "start": 750, "end": 840 },
+      { "id": "dinner", "start": 1080, "end": 1260 }
+    ]
+  }
+}

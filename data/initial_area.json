@@ -1,0 +1,17 @@
+{
+  "tile_size": 32,
+  "width": 80,
+  "height": 80,
+  "zones": [
+    { "type": "forest", "rect": [5, 7, 18, 20] },
+    { "type": "forest", "rect": [25, 5, 13, 18] },
+    { "type": "dark_forest", "rect": [25, 0, 30, 5] },
+    { "type": "dark_forest", "rect": [0, 0, 25, 12] },
+    { "type": "rock", "rect": [59, 13, 18, 24] },
+    { "type": "rock", "rect": [69, 5, 11, 8] },
+    { "type": "river", "rect": [0, 39, 80, 4] },
+    { "type": "shallow", "rect": [15, 39, 4, 4] },
+    { "type": "shallow", "rect": [62, 39, 4, 4] },
+    { "type": "meadow", "rect": [0, 43, 80, 37] }
+  ]
+}

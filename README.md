@@ -17,6 +17,7 @@ M1 through M4 of 『森のほとり、灯りの家』. The initial map is an 80 
     & 'C:\Users\user\AppData\Local\Programs\Godot\4.8\Godot_v4.8-stable_win64_console.exe' --headless --path . --script res://tests/test_stage1_regressions.gd
     & 'C:\Users\user\AppData\Local\Programs\Godot\4.8\Godot_v4.8-stable_win64_console.exe' --headless --path . --script res://tests/test_work_orders.gd
     & 'C:\Users\user\AppData\Local\Programs\Godot\4.8\Godot_v4.8-stable_win64_console.exe' --headless --path . --script res://tests/test_spec_data.gd
+    & 'C:\Users\user\AppData\Local\Programs\Godot\4.8\Godot_v4.8-stable_win64_console.exe' --headless --path . --script res://tests/test_save_system.gd
 
 Construction completes immediately in this prototype. Hauling and the later milestones are outside the implemented scope.
 
@@ -35,6 +36,18 @@ ahead of the milestones that will use them (loading them does not change M1-M4 g
 
 `scripts/data/spec_data.gd` loads these files, and `tests/test_spec_data.gd` checks them
 against the master table and the existing `data/recipes.json`.
+
+## Save format (spec v1.13, appendix M)
+
+Stage 1 of the migration to the full version starts with saves. This step is
+the data definition and storage only (`data/save_format.json` and
+`scripts/save/save_system.gd`, checked by `tests/test_save_system.gd`):
+autosave slot + 3 manual slots, versioned JSON (`schema_version`), atomic
+write via a temporary file keeping one `.bak` generation, corrupt or
+unmigratable data reported and left in place with backup restore, and global
+settings stored separately from saves. The title screen / slot picker and
+wiring the full world state are the next steps; gameplay is unchanged. The
+current specification is `docs/森のほとり、灯りの家_詳細仕様書_v1.13.md`.
 
 ## Art assets (user-generated)
 

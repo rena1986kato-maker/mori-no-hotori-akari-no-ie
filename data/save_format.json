@@ -1,0 +1,46 @@
+{
+  "source": "docs/森のほとり、灯りの家_詳細仕様書_v1.13.md 付録M",
+  "appendix": "M",
+  "atomic_write": true,
+  "autosave_slot": "auto",
+  "autosave_triggers": [
+    "morning_0600",
+    "important_event",
+    "new_game_start"
+  ],
+  "backup_generations": 1,
+  "manual_slot_count": 3,
+  "required_world_keys": [
+    "clock",
+    "inventory",
+    "residents"
+  ],
+  "schema_version": 1,
+  "settings_stored_separately": true,
+  "slots": [
+    "auto",
+    "slot1",
+    "slot2",
+    "slot3"
+  ],
+  "spec_version": "v1.13",
+  "world_keys": [
+    "clock",
+    "weather",
+    "residents",
+    "buildings",
+    "furniture",
+    "construction",
+    "inventory",
+    "reserve_settings",
+    "work_orders",
+    "unlocks",
+    "areas",
+    "immigrants",
+    "crops",
+    "money",
+    "merchant_rita",
+    "travelers",
+    "records"
+  ]
+}

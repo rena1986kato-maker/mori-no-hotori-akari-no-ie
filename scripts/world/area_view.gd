@@ -8,6 +8,7 @@ const BUILDING_PATH := "res://data/initial_buildings.json"
 const RESOURCE_MARKER_SCRIPT := preload("res://scripts/world/resource_marker.gd")
 const PLACEABLE_MARKER_SCRIPT := preload("res://scripts/world/placeable_marker.gd")
 const PREVIEW_SCRIPT := preload("res://scripts/world/placement_preview.gd")
+const AMBIENT_SCRIPT := preload("res://scripts/world/ambient_overlay.gd")
 
 var tile_size: int = 32
 var map_width: int = 0
@@ -24,14 +25,17 @@ var _markers: Dictionary = {}
 var _object_layer: Node2D
 var _preview: Node2D
 
-const TILE_COLORS := {
-	"meadow": Color("71885b"),
-	"forest": Color("526c4b"),
-	"dark_forest": Color("344b3b"),
-	"rock": Color("77786c"),
-	"river": Color("527f91"),
-	"shallow": Color("739cab"),
+# 地面テクスチャの色調（暗い色 → 明るい色）。タイルごとに手続き生成する。
+const TILE_PALETTES := {
+	"meadow": [Color("64824c"), Color("7a9557")],
+	"forest": [Color("46643f"), Color("58764b")],
+	"dark_forest": [Color("2c4631"), Color("3c5a3d")],
+	"rock": [Color("63645c"), Color("8b8c80")],
+	"river": [Color("38657c"), Color("54879c")],
+	"shallow": [Color("6d97a3"), Color("93b8b4")],
+	"path": [Color("8a7150"), Color("a98d63")],
 }
+const TILE_VARIANTS := 6
 
 func _ready() -> void:
 	_load_layout()
@@ -103,18 +107,30 @@ func _load_buildings() -> void:
 		var building: Dictionary = building_data.duplicate(true)
 		_buildings.append(building)
 
+func _visual_tile_type(cell: Vector2i) -> String:
+	# 小屋前から川へ、川の南から獣道へ続く踏み固められた土の小道（見た目のみ）
+	if cell.x >= 37 and cell.x <= 41 and cell.y >= 32 and cell.y <= 33:
+		return "path"
+	if cell.x == 39 and cell.y >= 34 and cell.y <= 38:
+		return "path"
+	if cell.y >= 43:
+		var trail_x := 40 + int(round(sin(float(cell.y) * 0.32) * 1.6))
+		if cell.x == trail_x:
+			return "path"
+	return _tile_types[cell.y * map_width + cell.x]
+
 func _build_tile_map() -> void:
 	var tile_set := TileSet.new()
 	tile_set.tile_size = Vector2i(tile_size, tile_size)
 	var source_ids: Dictionary = {}
 	var next_source_id := 0
-	for tile_type in TILE_COLORS:
-		var image := Image.create(tile_size, tile_size, false, Image.FORMAT_RGBA8)
-		image.fill(TILE_COLORS[tile_type])
+	for tile_type in TILE_PALETTES:
+		var image := _make_tile_atlas(tile_type)
 		var source := TileSetAtlasSource.new()
 		source.texture = ImageTexture.create_from_image(image)
 		source.texture_region_size = Vector2i(tile_size, tile_size)
-		source.create_tile(Vector2i.ZERO)
+		for variant in range(TILE_VARIANTS):
+			source.create_tile(Vector2i(variant, 0))
 		tile_set.add_source(source, next_source_id)
 		source_ids[tile_type] = next_source_id
 		next_source_id += 1
@@ -125,8 +141,97 @@ func _build_tile_map() -> void:
 	add_child(layer)
 	for y in range(map_height):
 		for x in range(map_width):
-			var tile_type: String = _tile_types[y * map_width + x]
-			layer.set_cell(Vector2i(x, y), int(source_ids.get(tile_type, source_ids["meadow"])), Vector2i.ZERO)
+			var tile_type := _visual_tile_type(Vector2i(x, y))
+			var variant := absi((x * 73856093) ^ (y * 19349663)) % TILE_VARIANTS
+			layer.set_cell(Vector2i(x, y), int(source_ids.get(tile_type, source_ids["meadow"])), Vector2i(variant, 0))
+	var ambient := Node2D.new()
+	ambient.name = "AmbientOverlay"
+	ambient.set_script(AMBIENT_SCRIPT)
+	ambient.z_index = -5
+	add_child(ambient)
+	ambient.setup(_tile_types, map_width, map_height, tile_size)
+
+func _make_tile_atlas(tile_type: String) -> Image:
+	# 1タイル分の質感をピクセル単位で手続き生成し、バリエーションを横に並べる
+	var palette: Array = TILE_PALETTES[tile_type]
+	var dark: Color = palette[0]
+	var light: Color = palette[1]
+	var image := Image.create(tile_size * TILE_VARIANTS, tile_size, false, Image.FORMAT_RGBA8)
+	for variant in range(TILE_VARIANTS):
+		var rng := RandomNumberGenerator.new()
+		rng.seed = hash(tile_type) + variant * 7919
+		var ox := variant * tile_size
+		for py in range(tile_size):
+			for px in range(tile_size):
+				# なめらかな色ムラ＋細かい粒子感
+				var wave := 0.5 + 0.5 * sin(float(px) * 0.35 + float(variant) * 2.1) * cos(float(py) * 0.3 - float(variant))
+				var grain := rng.randf_range(-0.045, 0.045)
+				var c := dark.lerp(light, clampf(wave * 0.55 + grain + 0.22, 0.0, 1.0))
+				image.set_pixel(ox + px, py, c)
+		_decorate_tile(image, ox, tile_type, rng)
+	return image
+
+func _px(image: Image, x: int, y: int, color: Color) -> void:
+	if x >= 0 and y >= 0 and x < image.get_width() and y < image.get_height():
+		image.set_pixel(x, y, color)
+
+func _decorate_tile(image: Image, ox: int, tile_type: String, rng: RandomNumberGenerator) -> void:
+	match tile_type:
+		"meadow", "forest", "dark_forest":
+			var blade_count := 15 if tile_type == "meadow" else 11
+			for i in range(blade_count):
+				var bx := ox + rng.randi_range(1, tile_size - 2)
+				var by := rng.randi_range(6, tile_size - 1)
+				var h := rng.randi_range(3, 6)
+				var lean := rng.randi_range(-1, 1)
+				var col: Color = Color("86a95c") if tile_type == "meadow" else Color("4c7048")
+				if rng.randf() < 0.4:
+					col = col.darkened(0.25)
+				for j in range(h):
+					_px(image, bx + (lean * j) / maxi(h, 1), by - j, col)
+			# 落ち葉と小石
+			for i in range(5):
+				var lx := ox + rng.randi_range(2, tile_size - 3)
+				var ly := rng.randi_range(2, tile_size - 3)
+				var leaf: Color = [Color("a8843f"), Color("96703a"), Color("7d8a4a")][rng.randi_range(0, 2)]
+				_px(image, lx, ly, leaf)
+				_px(image, lx + 1, ly, leaf.darkened(0.15))
+			for i in range(3):
+				var sx := ox + rng.randi_range(2, tile_size - 3)
+				var sy := rng.randi_range(2, tile_size - 3)
+				_px(image, sx, sy, Color("9a9a8e"))
+				_px(image, sx + 1, sy, Color("7e7e72"))
+		"rock":
+			# 岩肌のひびと苔
+			for i in range(4):
+				var cx := ox + rng.randi_range(2, tile_size - 8)
+				var cy := rng.randi_range(2, tile_size - 3)
+				for j in range(rng.randi_range(4, 8)):
+					_px(image, cx + j, cy + (j / 3), Color("4e4f47"))
+			for i in range(6):
+				_px(image, ox + rng.randi_range(1, tile_size - 2), rng.randi_range(1, tile_size - 2), Color("5f7350"))
+		"river", "shallow":
+			# 水面の筋と反射
+			for i in range(4):
+				var wy := rng.randi_range(2, tile_size - 3)
+				var wx := ox + rng.randi_range(0, tile_size - 10)
+				var len := rng.randi_range(4, 9)
+				var col: Color = Color(0.82, 0.92, 0.95, 0.45) if tile_type == "river" else Color(0.9, 0.96, 0.94, 0.5)
+				for j in range(len):
+					_px(image, wx + j, wy, col)
+			if tile_type == "shallow":
+				for i in range(10):
+					_px(image, ox + rng.randi_range(1, tile_size - 2), rng.randi_range(1, tile_size - 2), Color("b3a37e"))
+		"path":
+			# 踏み固められた土：小石と轍のような暗い筋
+			for i in range(14):
+				var sx := ox + rng.randi_range(1, tile_size - 3)
+				var sy := rng.randi_range(1, tile_size - 2)
+				_px(image, sx, sy, Color("b7a583"))
+				_px(image, sx + 1, sy, Color("8f7a58"))
+			for i in range(5):
+				var gx := ox + rng.randi_range(1, tile_size - 2)
+				_px(image, gx, rng.randi_range(1, tile_size - 2), Color("6f8a4e"))
 
 func _build_navigation() -> void:
 	_astar.region = Rect2i(Vector2i.ZERO, Vector2i(map_width, map_height))

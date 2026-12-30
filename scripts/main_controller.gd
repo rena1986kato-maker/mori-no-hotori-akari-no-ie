@@ -16,6 +16,7 @@ var _mini_title_label: Label
 var _mini_container: SubViewportContainer
 var _sleep_skip_button: Button
 var _canvas_modulate: CanvasModulate
+var _mini_modulate: CanvasModulate
 var _main_camera: Camera2D
 var _mini_camera: Camera2D
 var _mini_area: Node2D
@@ -89,6 +90,9 @@ func _build_world_views() -> void:
 	viewport.name = "MiniViewport"
 	viewport.size = Vector2i(320, 180)
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_mini_modulate = CanvasModulate.new()
+	_mini_modulate.name = "MiniDayNightTint"
+	viewport.add_child(_mini_modulate)
 	_mini_area = Node2D.new()
 	_mini_area.name = "FieldAreaView"
 	_mini_area.set_script(AreaViewScript)
@@ -113,6 +117,50 @@ func _build_world_views() -> void:
 	_mini_container.add_child(viewport)
 	_update_camera_targets()
 
+
+func _panel_style() -> StyleBoxFlat:
+	# 木の看板のような半透明パネル
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.16, 0.13, 0.09, 0.86)
+	style.border_color = Color("8a6c48")
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(10)
+	style.set_content_margin_all(14)
+	style.shadow_color = Color(0, 0, 0, 0.45)
+	style.shadow_size = 6
+	style.shadow_offset = Vector2(0, 3)
+	return style
+
+func _button_style(bg: Color, border: Color) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = bg
+	style.border_color = border
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(7)
+	style.set_content_margin_all(6)
+	style.shadow_color = Color(0, 0, 0, 0.35)
+	style.shadow_size = 3
+	style.shadow_offset = Vector2(0, 2)
+	return style
+
+func _style_button(button: Button) -> void:
+	button.add_theme_stylebox_override("normal", _button_style(Color(0.30, 0.24, 0.16, 0.95), Color("8a6c48")))
+	button.add_theme_stylebox_override("hover", _button_style(Color(0.42, 0.33, 0.20, 0.98), Color("c9a86a")))
+	button.add_theme_stylebox_override("pressed", _button_style(Color(0.24, 0.19, 0.12, 0.98), Color("c9a86a")))
+	button.add_theme_stylebox_override("disabled", _button_style(Color(0.20, 0.18, 0.15, 0.7), Color("5a5148")))
+	button.add_theme_color_override("font_color", Color("f0e6cf"))
+	button.add_theme_color_override("font_hover_color", Color("fff6dd"))
+	button.add_theme_color_override("font_disabled_color", Color("9a9184"))
+	button.add_theme_font_size_override("font_size", 14)
+
+func _style_label(label: Label, size: int = 14, color: Color = Color("ece1c8")) -> void:
+	label.add_theme_font_size_override("font_size", size)
+	label.add_theme_color_override("font_color", color)
+	label.add_theme_constant_override("line_spacing", 4)
+	label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.6))
+	label.add_theme_constant_override("shadow_offset_x", 1)
+	label.add_theme_constant_override("shadow_offset_y", 1)
+
 func _build_hud() -> void:
 	var canvas := CanvasLayer.new()
 	canvas.name = "HUD"
@@ -122,25 +170,36 @@ func _build_hud() -> void:
 	panel.position = Vector2(16, 16)
 	panel.custom_minimum_size = Vector2(390, 0)
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	panel.add_theme_stylebox_override("panel", _panel_style())
 	canvas.add_child(panel)
 	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 7)
 	panel.add_child(stack)
 	var title := Label.new()
-	title.text = "M4｜暮らしの試作"
+	title.text = "森のほとり、灯りの家"
+	_style_label(title, 19, Color("f5d9a0"))
 	stack.add_child(title)
+	var subtitle := Label.new()
+	subtitle.text = "M4｜暮らしの試作"
+	_style_label(subtitle, 12, Color("b8a888"))
+	stack.add_child(subtitle)
 	_status_label = Label.new()
 	_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status_label.text = "素材をクリックして採取。レシピを選ぶと作成または設置を指示できる。"
+	_style_label(_status_label)
 	stack.add_child(_status_label)
 	_inventory_label = Label.new()
 	_inventory_label.name = "Inventory"
+	_style_label(_inventory_label)
 	stack.add_child(_inventory_label)
 	_needs_label = Label.new()
 	_needs_label.name = "Needs"
+	_style_label(_needs_label)
 	stack.add_child(_needs_label)
 	var harvest_controls := HBoxContainer.new()
 	var quantity_label := Label.new()
 	quantity_label.text = "採取数"
+	_style_label(quantity_label)
 	harvest_controls.add_child(quantity_label)
 	_harvest_quantity = SpinBox.new()
 	_harvest_quantity.name = "HarvestQuantity"
@@ -152,11 +211,13 @@ func _build_hud() -> void:
 	harvest_controls.add_child(_harvest_quantity)
 	var quantity_help := Label.new()
 	quantity_help.text = "素材をクリックして予約"
+	_style_label(quantity_help, 12, Color("b8a888"))
 	harvest_controls.add_child(quantity_help)
 	stack.add_child(harvest_controls)
 	_harvest_order_notice = Label.new()
 	_harvest_order_notice.name = "HarvestOrderNotice"
 	_harvest_order_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_style_label(_harvest_order_notice)
 	stack.add_child(_harvest_order_notice)
 	var order_scroll := ScrollContainer.new()
 	order_scroll.custom_minimum_size = Vector2(350, 85)
@@ -174,7 +235,9 @@ func _build_hud() -> void:
 	for recipe in _crafting.get_all_recipes():
 		var button := Button.new()
 		button.text = str(recipe.get("name", recipe.get("id", "")))
-		button.custom_minimum_size = Vector2(340, 30)
+		button.custom_minimum_size = Vector2(340, 32)
+		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		_style_button(button)
 		button.pressed.connect(_on_recipe_pressed.bind(str(recipe.get("id", ""))))
 		recipe_list.add_child(button)
 	var clock_panel := PanelContainer.new()
@@ -182,37 +245,44 @@ func _build_hud() -> void:
 	clock_panel.position = Vector2(905, 16)
 	clock_panel.custom_minimum_size = Vector2(355, 0)
 	clock_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	clock_panel.add_theme_stylebox_override("panel", _panel_style())
 	canvas.add_child(clock_panel)
 	var clock_stack := VBoxContainer.new()
 	clock_panel.add_child(clock_stack)
 	_clock_label = Label.new()
 	_clock_label.name = "Clock"
+	_style_label(_clock_label, 15, Color("f5d9a0"))
 	clock_stack.add_child(_clock_label)
 	var controls := HBoxContainer.new()
 	clock_stack.add_child(controls)
 	var pause_button := Button.new()
 	pause_button.text = "一時停止"
 	pause_button.pressed.connect(_on_pause_pressed)
+	_style_button(pause_button)
 	controls.add_child(pause_button)
 	var speed_button := Button.new()
 	speed_button.text = "早送り ×3"
 	speed_button.pressed.connect(_on_speed_pressed)
+	_style_button(speed_button)
 	controls.add_child(speed_button)
 	_sleep_skip_button = Button.new()
 	_sleep_skip_button.text = "朝まで進める"
 	_sleep_skip_button.visible = false
 	_sleep_skip_button.pressed.connect(_on_sleep_skip_pressed)
+	_style_button(_sleep_skip_button)
 	controls.add_child(_sleep_skip_button)
 	var mini_panel := PanelContainer.new()
 	mini_panel.name = "MiniPanel"
 	mini_panel.position = Vector2(928, 485)
 	mini_panel.custom_minimum_size = Vector2(336, 208)
 	mini_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	mini_panel.add_theme_stylebox_override("panel", _panel_style())
 	canvas.add_child(mini_panel)
 	var mini_stack := VBoxContainer.new()
 	mini_stack.name = "MiniStack"
 	mini_panel.add_child(mini_stack)
 	_mini_title_label = Label.new()
+	_style_label(_mini_title_label, 13, Color("f5d9a0"))
 	mini_stack.add_child(_mini_title_label)
 	mini_stack.add_child(_mini_container)
 	_mini_camera.make_current()
@@ -288,11 +358,37 @@ func _update_needs_display() -> void:
 		roundi(_needs.fullness), roundi(_needs.energy), roundi(_needs.body_temperature), action_text
 	]
 
+# 時刻（分）→ 色調。朝の金色、昼の白、夕方の橙、夜の青へなめらかに移る。
+const DAYLIGHT_KEYS := [
+	[0, Color(0.34, 0.42, 0.58)],
+	[300, Color(0.38, 0.46, 0.60)],
+	[390, Color(0.98, 0.78, 0.58)],
+	[480, Color(1.04, 0.99, 0.90)],
+	[720, Color(1.03, 1.02, 0.98)],
+	[960, Color(1.02, 0.94, 0.84)],
+	[1080, Color(1.05, 0.72, 0.50)],
+	[1140, Color(0.72, 0.55, 0.58)],
+	[1230, Color(0.40, 0.47, 0.62)],
+	[1440, Color(0.34, 0.42, 0.58)],
+]
+
+func _daylight_color(minute: int) -> Color:
+	for i in range(DAYLIGHT_KEYS.size() - 1):
+		var a: Array = DAYLIGHT_KEYS[i]
+		var b: Array = DAYLIGHT_KEYS[i + 1]
+		if minute >= int(a[0]) and minute <= int(b[0]):
+			var span := float(int(b[0]) - int(a[0]))
+			var t := 0.0 if span <= 0.0 else float(minute - int(a[0])) / span
+			# なめらかな補間
+			t = t * t * (3.0 - 2.0 * t)
+			return (a[1] as Color).lerp(b[1] as Color, t)
+	return Color.WHITE
+
 func _update_daylight() -> void:
-	if _clock.is_night_at(_clock.minute_of_day):
-		_canvas_modulate.color = Color(0.48, 0.56, 0.68)
-	else:
-		_canvas_modulate.color = Color.WHITE
+	var color := _daylight_color(_clock.minute_of_day)
+	_canvas_modulate.color = color
+	if is_instance_valid(_mini_modulate):
+		_mini_modulate.color = color
 
 func _update_camera_targets() -> void:
 	if _main_focus == "base":
@@ -671,20 +767,24 @@ func _refresh_harvest_order_list() -> void:
 		var state_prefix := "▶ " if index == 0 else "　"
 		label.text = "%s%s %d/%d個" % [state_prefix, order.get("name", "素材"), int(order.get("collected", 0)), int(order.get("quantity", 0))]
 		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_style_label(label, 13)
 		row.add_child(label)
 		var up_button := Button.new()
 		up_button.text = "↑"
 		up_button.disabled = index == 0
 		up_button.pressed.connect(move_harvest_order.bind(int(order["id"]), -1))
+		_style_button(up_button)
 		row.add_child(up_button)
 		var down_button := Button.new()
 		down_button.text = "↓"
 		down_button.disabled = index >= _harvest_orders.size() - 1
 		down_button.pressed.connect(move_harvest_order.bind(int(order["id"]), 1))
+		_style_button(down_button)
 		row.add_child(down_button)
 		var cancel_button := Button.new()
 		cancel_button.text = "取消"
 		cancel_button.pressed.connect(cancel_harvest_order.bind(int(order["id"])))
+		_style_button(cancel_button)
 		row.add_child(cancel_button)
 		_harvest_order_list.add_child(row)
 

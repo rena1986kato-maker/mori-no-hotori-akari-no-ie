@@ -11,6 +11,9 @@ var movement_paused: bool = false
 var movement_speed_multiplier: float = 1.0
 var _bubble_text: String = ""
 var _bubble_remaining: float = 0.0
+var _facing: float = 1.0  # 1=右向き, -1=左向き
+var _walk_phase: float = 0.0
+var _bob_time: float = 0.0
 
 var is_moving: bool:
 	get:
@@ -38,6 +41,8 @@ func set_sleeping(value: bool) -> void:
 func sync_visual_state_from(source: Node2D) -> void:
 	position = source.position
 	sleeping = bool(source.get("sleeping"))
+	_facing = float(source.get("_facing"))
+	_walk_phase = float(source.get("_walk_phase"))
 	_bubble_text = str(source.get("_bubble_text"))
 	_bubble_remaining = float(source.get("_bubble_remaining"))
 	queue_redraw()
@@ -57,10 +62,16 @@ func _process(delta: float) -> void:
 		if _bubble_remaining <= 0.0:
 			_bubble_text = ""
 			queue_redraw()
+	_bob_time += delta
 	if sleeping or movement_paused or not is_moving:
 		return
 	var target := Vector2(_path[_path_index]) * _tile_size + Vector2.ONE * (_tile_size * 0.5)
-	position = position.move_toward(target, move_speed * maxf(movement_speed_multiplier, 0.0) * delta)
+	var step := move_speed * maxf(movement_speed_multiplier, 0.0) * delta
+	if absf(target.x - position.x) > 1.0:
+		_facing = 1.0 if target.x > position.x else -1.0
+	position = position.move_toward(target, step)
+	_walk_phase += step * 0.16
+	queue_redraw()
 	if position.distance_to(target) <= 0.5:
 		position = target
 		_path_index += 1
@@ -68,14 +79,112 @@ func _process(delta: float) -> void:
 			destination_reached.emit()
 
 func _draw() -> void:
-	draw_circle(Vector2(16, 27), 10, Color(0.16, 0.18, 0.16, 0.35))
-	draw_rect(Rect2(9, 12, 14, 17), Color("756b55"))
-	draw_circle(Vector2(16, 9), 7, Color("c7a77d"))
-	draw_rect(Rect2(9, 3, 14, 5), Color("302d2a"))
+	# 影
+	var shadow := PackedVector2Array()
+	for i in range(18):
+		var a := TAU * float(i) / 18.0
+		shadow.append(Vector2(0, 15) + Vector2(cos(a) * 10.0, sin(a) * 3.6))
+	draw_colored_polygon(shadow, Color(0.07, 0.11, 0.07, 0.35))
 	if sleeping:
-		draw_string(ThemeDB.fallback_font, Vector2(22, 2), "z", HORIZONTAL_ALIGNMENT_LEFT, 12, 12, Color.WHITE)
+		_draw_sleeping()
+	else:
+		_draw_standing()
 	if _bubble_remaining > 0.0:
-		var bubble_width := clampf(24.0 + _bubble_text.length() * 10.0, 72.0, 190.0)
-		draw_rect(Rect2(Vector2(-bubble_width * 0.5, -43), Vector2(bubble_width, 25)), Color(0.95, 0.94, 0.86, 0.95))
-		draw_rect(Rect2(Vector2(-bubble_width * 0.5, -43), Vector2(bubble_width, 25)), Color("47443d"), false, 1)
-		draw_string(ThemeDB.fallback_font, Vector2(-bubble_width * 0.5 + 6, -26), _bubble_text, HORIZONTAL_ALIGNMENT_LEFT, bubble_width - 10, 12, Color("34312c"))
+		_draw_bubble()
+
+func _limb(from: Vector2, to: Vector2, color: Color, width: float) -> void:
+	draw_line(from, to, color, width)
+	draw_circle(to, width * 0.5, color)
+
+func _draw_standing() -> void:
+	var moving := is_moving and not movement_paused
+	var swing := sin(_walk_phase) if moving else 0.0
+	var bob := -absf(cos(_walk_phase)) * 1.6 if moving else sin(_bob_time * 1.8) * 0.5
+	var f := _facing
+	var hip := Vector2(0, 3 + bob)
+	# 脚（歩行で前後に振れる）とブーツ
+	for side in [-1.0, 1.0]:
+		var phase: float = swing * side
+		var foot := Vector2(phase * 6.0 * f + side * 2.6, 14.5 - maxf(phase, 0.0) * 2.2)
+		var knee := (hip + foot) * 0.5 + Vector2(side * 1.2, 0.5)
+		_limb(hip + Vector2(side * 2.6, 0), knee, Color("5a4c3a"), 4.6)
+		_limb(knee, foot, Color("4e4132"), 4.2)
+		draw_rect(Rect2(foot + Vector2(-2.6 + f * 1.2, -1.6), Vector2(6.4, 3.2)), Color("3a2d20"))
+	# 背中の斧（柄と刃）
+	var axe_top := Vector2(-f * 8.5, -13 + bob)
+	var axe_bottom := Vector2(-f * 3.5, 4 + bob)
+	draw_line(axe_bottom, axe_top, Color("7a5834"), 2.8)
+	draw_colored_polygon(PackedVector2Array([
+		axe_top + Vector2(-f * 1.0, -3.4), axe_top + Vector2(-f * 7.6, -1.6),
+		axe_top + Vector2(-f * 7.2, 3.8), axe_top + Vector2(-f * 0.6, 3.0)]), Color("9aa0a4"))
+	draw_line(axe_top + Vector2(-f * 7.4, -1.4), axe_top + Vector2(-f * 7.0, 3.6), Color("c9ced2"), 1.6)
+	# 胴（チュニック＋ベルト＋襟元）
+	var torso := PackedVector2Array([
+		Vector2(-6.4, -9 + bob), Vector2(6.4, -9 + bob),
+		Vector2(5.2, 4.5 + bob), Vector2(-5.2, 4.5 + bob)])
+	draw_colored_polygon(torso, Color("6e6248"))
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(1.5, -9 + bob), Vector2(6.4, -9 + bob),
+		Vector2(5.2, 4.5 + bob), Vector2(1.2, 4.5 + bob)]), Color("5f543e"))
+	draw_rect(Rect2(Vector2(-5.6, 0.6 + bob), Vector2(11.2, 3.0)), Color("453322"))
+	draw_rect(Rect2(Vector2(-1.8, 0.9 + bob), Vector2(3.6, 2.4)), Color("b39a5e"))
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(-3.2, -9.4 + bob), Vector2(3.2, -9.4 + bob), Vector2(0, -5.4 + bob)]), Color("c7a77d"))
+	# 腕（脚と逆位相で振れる）
+	for side in [-1.0, 1.0]:
+		var phase: float = -swing * side
+		var shoulder := Vector2(side * 6.0, -7.5 + bob)
+		var hand := Vector2(side * 8.2 + phase * 4.6 * f, 2.6 + bob - maxf(phase, 0.0) * 1.4)
+		var elbow := (shoulder + hand) * 0.5 + Vector2(side * 1.4, 0)
+		_limb(shoulder, elbow, Color("655a42"), 4.4)
+		_limb(elbow, hand, Color("b8936c"), 3.6)
+	# 頭・髪・髭・目
+	var head := Vector2(f * 0.8, -15.5 + bob)
+	draw_circle(head, 6.6, Color("c7a77d"))
+	draw_circle(head + Vector2(f * 2.2, 1.8), 4.6, Color("b8936c"))
+	# 髭
+	draw_colored_polygon(PackedVector2Array([
+		head + Vector2(-5.6, 0.6), head + Vector2(5.6, 0.6),
+		head + Vector2(3.6, 7.6), head + Vector2(-3.6, 7.6)]), Color("4c3a28"))
+	draw_circle(head + Vector2(f * 1.6, 2.2), 3.0, Color("c7a77d"))
+	# 髪
+	draw_arc(head + Vector2(0, -0.8), 6.4, PI * 0.95, PI * 2.05, 18, Color("3a2d20"), 4.6)
+	draw_circle(head + Vector2(-f * 5.4, -2.6), 3.0, Color("3a2d20"))
+	# 目と眉
+	draw_circle(head + Vector2(f * 3.4, -0.6), 1.05, Color("26221e"))
+	draw_line(head + Vector2(f * 1.8, -2.8), head + Vector2(f * 4.8, -2.5), Color("3a2d20"), 1.5)
+
+func _draw_sleeping() -> void:
+	# 横になって眠る姿＋浮かぶ z
+	var breathe := sin(_bob_time * 1.6) * 0.7
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(-13, 13), Vector2(-8, 6 + breathe), Vector2(7, 5 + breathe),
+		Vector2(14, 10), Vector2(13, 14)]), Color("6e7d5a"))
+	draw_line(Vector2(-6, 8 + breathe), Vector2(10, 8 + breathe), Color("7d8c66"), 2.4)
+	draw_circle(Vector2(-13, 9), 5.6, Color("c7a77d"))
+	draw_arc(Vector2(-13, 8.2), 5.4, PI * 0.9, PI * 2.0, 16, Color("3a2d20"), 3.8)
+	draw_line(Vector2(-15.5, 10), Vector2(-12.5, 10), Color("26221e"), 1.4)
+	for i in range(3):
+		var phase := fmod(_bob_time * 0.4 + float(i) * 0.33, 1.0)
+		var p := Vector2(-16 + phase * 7.0, 2 - phase * 15.0)
+		draw_string(ThemeDB.fallback_font, p, "z", HORIZONTAL_ALIGNMENT_LEFT, 14,
+			11 + int(phase * 7.0), Color(1, 1, 1, 0.9 * (1.0 - phase)))
+
+func _draw_bubble() -> void:
+	var bubble_width := clampf(28.0 + _bubble_text.length() * 11.0, 76.0, 200.0)
+	var rect := Rect2(Vector2(-bubble_width * 0.5, -52), Vector2(bubble_width, 27))
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.97, 0.94, 0.86, 0.96)
+	style.border_color = Color("6b5a40")
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(8)
+	style.shadow_color = Color(0, 0, 0, 0.30)
+	style.shadow_size = 4
+	style.shadow_offset = Vector2(0, 2)
+	draw_style_box(style, rect)
+	# しっぽ
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(-4, rect.end.y - 1), Vector2(5, rect.end.y - 1), Vector2(0, rect.end.y + 6)]),
+		Color(0.97, 0.94, 0.86, 0.96))
+	draw_string(ThemeDB.fallback_font, rect.position + Vector2(8, 18), _bubble_text,
+		HORIZONTAL_ALIGNMENT_LEFT, bubble_width - 14, 12, Color("34312c"))

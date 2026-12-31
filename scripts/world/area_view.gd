@@ -545,6 +545,73 @@ func get_building_snapshot() -> Array[Dictionary]:
 func get_object_snapshot() -> Array[Dictionary]:
 	return _objects.duplicate(true)
 
+## Resource amounts for saves (spec appendix M.4 "areas"): only the
+## changing parts are stored; static layout comes from the data files.
+func get_resource_snapshot() -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for resource in _resources:
+		result.append({
+			"id": str(resource.get("id", "")),
+			"amount": int(resource.get("amount", 0)),
+			"respawn_at_day": int(resource.get("respawn_at_day", -1)),
+		})
+	return result
+
+## Restore buildings, placed objects and resource amounts from a save
+## (appendix M.5 step 3). Unknown ids are ignored so older saves and
+## future data changes do not break loading.
+func apply_state_snapshot(buildings: Array, objects: Array, resources: Array) -> void:
+	for entry in resources:
+		if not entry is Dictionary:
+			continue
+		var resource_id := str(entry.get("id", ""))
+		if not _resources_by_id.has(resource_id):
+			continue
+		var resource: Dictionary = _resources_by_id[resource_id]
+		var amount := int(entry.get("amount", 0))
+		resource["amount"] = amount
+		resource["respawn_at_day"] = int(entry.get("respawn_at_day", -1))
+		var tile: Array = resource["tile"]
+		var cell := Vector2i(int(tile[0]), int(tile[1]))
+		if amount > 0:
+			_resource_cells[cell] = resource_id
+			if bool(resource.get("blocks_movement", false)):
+				_blocked_resource_cells[cell] = true
+		else:
+			_resource_cells.erase(cell)
+			_blocked_resource_cells.erase(cell)
+		var resource_marker: Node2D = _markers.get(resource_id)
+		if is_instance_valid(resource_marker):
+			resource_marker.update_amount(amount)
+	for entry in buildings:
+		if not entry is Dictionary:
+			continue
+		for building in _buildings:
+			if str(building.get("id", "")) == str(entry.get("id", "")):
+				building["roof_repaired"] = bool(entry.get("roof_repaired", false))
+				var building_marker: Node2D = _markers.get(str(building.get("id", "")))
+				if is_instance_valid(building_marker):
+					building_marker.update_data("roof_repaired", building["roof_repaired"])
+	for child in _object_layer.get_children():
+		if child.name.begins_with("placed_"):
+			_markers.erase(child.name)
+			_object_layer.remove_child(child)
+			child.free()
+	_objects.clear()
+	for entry in objects:
+		if not entry is Dictionary:
+			continue
+		var object_data: Dictionary = entry.duplicate(true)
+		# JSON numbers come back as floats; anchors/footprints are tiles.
+		for key in ["anchor", "footprint"]:
+			var pair: Array = object_data.get(key, [])
+			if pair.size() == 2:
+				object_data[key] = [int(pair[0]), int(pair[1])]
+		_objects.append(object_data)
+		_add_object_marker(_object_layer, object_data)
+	_build_navigation()
+	state_changed.emit()
+
 func sync_state_from(source: Node2D) -> void:
 	for resource_id in _resources_by_id:
 		var amount: int = source.get_resource_remaining(str(resource_id))

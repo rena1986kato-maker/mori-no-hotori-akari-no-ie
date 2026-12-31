@@ -77,6 +77,31 @@ func wake_up() -> void:
 	sleeping = false
 	_sleep_until_energy_recovery = false
 
+## Full state for saves (spec appendix M.4 "residents"), including the
+## meal marks so a loaded resident does not eat the same meal twice.
+func get_state() -> Dictionary:
+	return {
+		"fullness": fullness,
+		"energy": energy,
+		"body_temperature": body_temperature,
+		"sleeping": sleeping,
+		"last_eat_absolute_minute": _last_eat_absolute_minute,
+		"last_hunger_warning_day": _last_hunger_warning_day,
+		"meal_marks": _meal_marks.duplicate(true),
+		"sleep_until_energy_recovery": _sleep_until_energy_recovery,
+	}
+
+func apply_state(state: Dictionary) -> void:
+	fullness = clampf(float(state.get("fullness", fullness)), 0.0, 100.0)
+	energy = clampf(float(state.get("energy", energy)), 0.0, 100.0)
+	body_temperature = clampf(float(state.get("body_temperature", body_temperature)), 0.0, 100.0)
+	sleeping = bool(state.get("sleeping", false))
+	_last_eat_absolute_minute = int(state.get("last_eat_absolute_minute", -1))
+	_last_hunger_warning_day = int(state.get("last_hunger_warning_day", -1))
+	var marks = state.get("meal_marks", {})
+	_meal_marks = marks.duplicate(true) if marks is Dictionary else {}
+	_sleep_until_energy_recovery = bool(state.get("sleep_until_energy_recovery", false))
+
 func _meal_slot(minute_of_day: int) -> String:
 	for window in _config.get("meal_windows", []):
 		if minute_of_day >= int(window.get("start", 0)) and minute_of_day < int(window.get("end", 0)):

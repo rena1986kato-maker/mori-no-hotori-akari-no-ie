@@ -9,8 +9,9 @@ extends Control
 ## display meta from appendix M.2; empty slots cannot be loaded, the
 ## autosave slot cannot be chosen for manual saving or deleted, and
 ## overwriting or deleting a manual slot always asks first. Corrupt slots
-## show 読み込めません and are left in place (M.4); restoring a ".bak"
-## and wiring the full world state are M.5 step 3.
+## show 読み込めません (or この版では読み込めません for a newer format)
+## and are left in place (M.4); a readable ".bak" offers 前の保存に戻す,
+## and data migrated from an older format says so in the summary.
 ##
 ## This screen only emits requests; the main controller owns the world
 ## state and performs the actual new game / load / save.
@@ -65,12 +66,22 @@ static func slot_summary(slot: Dictionary) -> String:
 	if not bool(slot.get("exists", false)):
 		return "%s：空き" % name
 	if not bool(slot.get("ok", false)):
-		return "%s：読み込めません" % name
+		# Corrupt / unmigratable data is shown, never deleted (M.4). A
+		# readable ".bak" offers the 前の保存に戻す choice in the picker.
+		var reason := "読み込めません"
+		if str(slot.get("error", "")) == "unsupported_version":
+			reason = "この版では読み込めません（形式 v%d）" % int(slot.get("schema_version", 0))
+		if bool(slot.get("backup_available", false)):
+			reason += "／前の保存に戻せます"
+		return "%s：%s" % [name, reason]
 	var meta: Dictionary = slot.get("meta", {})
 	var season: String = SEASON_NAMES[clampi(int(meta.get("season_index", 0)), 0, 3)]
 	var minute := int(meta.get("minute_of_day", 0))
 	var play_seconds := int(meta.get("play_seconds", 0))
-	return "%s：%d年目 %s %d日目 %02d:%02d｜住人%d人｜プレイ %d:%02d｜保存 %s｜形式 v%d" % [
+	var migrated := ""
+	if int(slot.get("migrated_from", -1)) >= 0:
+		migrated = "（旧形式 v%d から移行）" % int(slot.get("migrated_from", 0))
+	return ("%s：%d年目 %s %d日目 %02d:%02d｜住人%d人｜プレイ %d:%02d｜保存 %s｜形式 v%d" + migrated) % [
 		name,
 		int(meta.get("year", 1)), season, int(meta.get("day_of_season", 1)),
 		minute / 60, minute % 60,
@@ -184,6 +195,12 @@ func _build_slot_picker(purpose: String) -> void:
 			button.disabled = slot_id == "auto"
 			button.pressed.connect(_on_save_slot_pressed.bind(slot))
 		row.add_child(button)
+		if purpose == "load" and not bool(slot.get("ok", false)) \
+				and bool(slot.get("backup_available", false)):
+			var restore_button := _menu_button("RestoreButton_" + slot_id, "前の保存に戻す")
+			restore_button.custom_minimum_size = Vector2(150, 44)
+			restore_button.pressed.connect(_on_restore_pressed.bind(slot_id))
+			row.add_child(restore_button)
 		if slot_id != "auto" and bool(slot.get("exists", false)):
 			var delete_button := _menu_button("DeleteButton_" + slot_id, "削除")
 			delete_button.custom_minimum_size = Vector2(76, 44)
@@ -237,6 +254,14 @@ func _on_save_slot_pressed(slot: Dictionary) -> void:
 			func() -> void: save_requested.emit(slot_id))
 	else:
 		save_requested.emit(slot_id)
+
+func _on_restore_pressed(slot_id: String) -> void:
+	_ask("%s を前の保存（バックアップ）に戻しますか？今の壊れたデータは置き換わります。" % str(SLOT_NAMES.get(slot_id, slot_id)),
+		func() -> void:
+			var result: Dictionary = _saves.restore_backup(slot_id)
+			set_message("前の保存に戻しました。" if bool(result.get("ok", false))
+				else "前の保存に戻せませんでした。データはそのまま残しています。")
+			_refresh())
 
 func _on_delete_pressed(slot_id: String) -> void:
 	_ask("%s のデータを削除しますか？元には戻せません。" % str(SLOT_NAMES.get(slot_id, slot_id)),

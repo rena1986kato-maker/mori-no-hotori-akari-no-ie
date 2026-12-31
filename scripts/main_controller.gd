@@ -54,6 +54,27 @@ var _title_layer: CanvasLayer
 var _title_screen: Control
 var _game_started: bool = false
 var _play_seconds: float = 0.0
+var _saving_label: Label
+var _saving_label_remaining: float = 0.0
+var _loading: bool = false
+# World-state sections whose systems arrive in later stages (weather,
+# immigrants, crops, Rita, travelers, records...). They are saved and
+# restored as-is from now on (appendix M.4) so those stages only fill
+# them in. Money starts at copper 30 (appendix K).
+var _world_extras: Dictionary = _default_world_extras()
+
+static func _default_world_extras() -> Dictionary:
+	return {
+		"weather": {"type": "clear"},
+		"reserve_settings": {},
+		"unlocks": {},
+		"immigrants": {},
+		"crops": {},
+		"money": {"copper": 30},
+		"merchant_rita": {"orders": [], "trade_count": 0},
+		"travelers": {},
+		"records": {"gallery": [], "today": []},
+	}
 
 func _ready() -> void:
 	_load_simulation_config()
@@ -299,6 +320,13 @@ func _build_hud() -> void:
 	_style_label(_mini_title_label, 13, Color("f5d9a0"))
 	mini_stack.add_child(_mini_title_label)
 	mini_stack.add_child(_mini_container)
+	_saving_label = Label.new()
+	_saving_label.name = "SavingLabel"
+	_saving_label.text = "保存中…"
+	_saving_label.position = Vector2(1180, 682)
+	_saving_label.visible = false
+	_style_label(_saving_label, 13, Color("f5d9a0"))
+	canvas.add_child(_saving_label)
 	_mini_camera.make_current()
 	_mini_area.sync_state_from(area_view)
 	_update_mini_title()
@@ -312,9 +340,20 @@ func _process(delta: float) -> void:
 	var absolute_start_minute: int = _clock.total_day_index * 1440 + _clock.minute_of_day
 	var previous_day_index: int = _clock.total_day_index
 	var advanced_minutes: int = _clock.advance(delta)
+	if _saving_label_remaining > 0.0:
+		_saving_label_remaining -= delta
+		if _saving_label_remaining <= 0.0 and is_instance_valid(_saving_label):
+			_saving_label.visible = false
 	if advanced_minutes > 0:
 		if _clock.total_day_index != previous_day_index:
 			area_view.advance_day(_clock.total_day_index)
+		# Autosave every morning at 6:00 (appendix M.3): fire once when
+		# the clock crosses a 6:00 boundary while playing.
+		if _game_started:
+			var absolute_now: int = _clock.total_day_index * 1440 + _clock.minute_of_day
+			if floori(float(absolute_start_minute - 360) / 1440.0) \
+					< floori(float(absolute_now - 360) / 1440.0):
+				autosave_now("morning_0600")
 		var current_cell: Vector2i = area_view.world_to_tile(area_view.to_local(settler.global_position))
 		var sheltered: bool = area_view.is_sheltered(current_cell)
 		var near_fire: bool = area_view.is_near_fire(current_cell, 4)
@@ -476,6 +515,9 @@ func _on_sleep_skip_pressed() -> void:
 	area_view.advance_day(_clock.total_day_index)
 	_update_clock_display()
 	_update_needs_display()
+	# Skipping to the morning crosses 6:00, so autosave (appendix M.3).
+	if _game_started:
+		autosave_now("morning_0600")
 
 func _on_recipe_pressed(recipe_id: String) -> void:
 	_selected_recipe_id = ""
@@ -914,10 +956,12 @@ func _refresh_inventory() -> void:
 
 
 
-# --- Title screen, new game, save / load (spec appendix M.1-M.3, M.5 step 2) ---
-# The full world state (buildings, areas, orders, ...) is saved and restored
-# in step 3; this step wires the title and slot picker to the clock,
-# inventory and the protagonist so the flow is playable end to end.
+# --- Title screen, new game, save / load (spec appendix M.1-M.4) ---
+# M.5 step 3: the full world state is saved and restored (all world_keys
+# in data/save_format.json), the morning 6:00 and important-event
+# autosaves are wired, and corrupt / migrated slots are shown in the
+# picker. Sections whose systems arrive in later stages ride along in
+# _world_extras unchanged.
 
 func _build_title_screen() -> void:
 	_title_layer = CanvasLayer.new()
@@ -946,17 +990,24 @@ func start_new_game() -> void:
 	_clock.paused = false
 	settler.movement_paused = false
 	# Autosave right after a new game starts (M.3).
-	_saves.save_game(SaveSystemScript.AUTOSAVE_SLOT, snapshot_world(), {"play_seconds": 0})
+	autosave_now("new_game_start")
 	_status_label.text = "森のほとりに着いた。素材をクリックして採取を指示しよう。"
 	_update_clock_display()
 
 func load_from_slot(slot_id: String) -> bool:
 	var result: Dictionary = _saves.load_game(slot_id)
 	if not bool(result.get("ok", false)):
-		_title_screen.set_message("そのスロットは読み込めませんでした。データはそのまま残しています。")
+		var message := "そのスロットは読み込めませんでした。データはそのまま残しています。"
+		if str(result.get("error", "")) == "unsupported_version":
+			message = "そのスロットは新しい形式（v%d）で、この版では読み込めません。データはそのまま残しています。" % int(result.get("schema_version", 0))
+		elif bool(result.get("backup_available", false)):
+			message += "「前の保存に戻す」でバックアップから戻せます。"
+		_title_screen.set_message(message)
 		_title_screen.show_slot_picker("load")
 		return false
+	_loading = true
 	apply_world(result.get("world", {}))
+	_loading = false
 	_play_seconds = float(result.get("meta", {}).get("play_seconds", 0))
 	_game_started = true
 	_title_layer.visible = false
@@ -964,19 +1015,42 @@ func load_from_slot(slot_id: String) -> bool:
 	settler.movement_paused = false
 	_status_label.text = "ロードした。続きをどうぞ。"
 	_refresh_inventory()
+	_refresh_harvest_order_list()
 	_update_clock_display()
 	_update_needs_display()
 	return true
 
 func save_to_slot(slot_id: String) -> bool:
+	if _loading:
+		return false
 	var result: Dictionary = _saves.save_game(slot_id, snapshot_world(),
 		{"play_seconds": int(_play_seconds)})
 	if bool(result.get("ok", false)):
+		_show_saving_indicator()
 		_close_save_picker()
 		_status_label.text = "セーブした。"
 		return true
 	_title_screen.set_message("セーブできませんでした。")
 	return false
+
+## Autosave (appendix M.3): morning 6:00, important events (immigrant
+## move-in, raid end, unlocks - wired as those systems land), and right
+## after a new game starts. Never starts while loading (M.3 exception).
+func autosave_now(_trigger: String) -> bool:
+	if _loading or not _game_started:
+		return false
+	var result: Dictionary = _saves.save_game(SaveSystemScript.AUTOSAVE_SLOT,
+		snapshot_world(), {"play_seconds": int(_play_seconds)})
+	if bool(result.get("ok", false)):
+		_show_saving_indicator()
+		return true
+	return false
+
+func _show_saving_indicator() -> void:
+	# Small "保存中…" in the corner; play is not stopped (M.3).
+	if is_instance_valid(_saving_label):
+		_saving_label.visible = true
+	_saving_label_remaining = 1.2
 
 func _on_save_pressed() -> void:
 	if not _game_started:
@@ -994,8 +1068,16 @@ func _close_save_picker() -> void:
 		settler.movement_paused = false
 		_update_clock_display()
 
+## Every world key from data/save_format.json (appendix M.4). Sections
+## whose systems are not built yet are carried in _world_extras.
 func snapshot_world() -> Dictionary:
-	return {
+	var gard := {
+		"id": "gard",
+		"x": settler.position.x,
+		"y": settler.position.y,
+	}
+	gard.merge(_needs.get_state())
+	var world := {
 		"clock": {
 			"year": _clock.year,
 			"season_index": _clock.season_index,
@@ -1003,16 +1085,31 @@ func snapshot_world() -> Dictionary:
 			"minute_of_day": _clock.minute_of_day,
 			"total_day_index": _clock.total_day_index,
 		},
+		"residents": [gard],
+		"buildings": area_view.get_building_snapshot(),
+		"furniture": area_view.get_object_snapshot(),
+		"construction": {
+			"pending_placement_recipe_id": _pending_placement_recipe_id,
+			"pending_placement_anchor": [_pending_placement_anchor.x, _pending_placement_anchor.y],
+		},
 		"inventory": _inventory.duplicate(true),
-		"residents": [{
-			"id": "gard",
-			"x": settler.position.x,
-			"y": settler.position.y,
-			"fullness": _needs.fullness,
-			"energy": _needs.energy,
-			"body_temperature": _needs.body_temperature,
-		}],
+		"work_orders": {
+			"harvest_orders": get_harvest_order_snapshots(),
+			"next_harvest_order_id": _next_harvest_order_id,
+			"pending_resource_id": _pending_resource_id,
+		},
+		"areas": {
+			"resources": area_view.get_resource_snapshot(),
+			"main_focus": _main_focus,
+			"mini_focus": _mini_focus,
+			"visited": ["base", "beast_trail"],
+		},
 	}
+	for key in _world_extras:
+		world[key] = _world_extras[key].duplicate(true) \
+			if _world_extras[key] is Dictionary or _world_extras[key] is Array \
+			else _world_extras[key]
+	return world
 
 func apply_world(world: Dictionary) -> void:
 	var clock: Dictionary = world.get("clock", {})
@@ -1024,13 +1121,63 @@ func apply_world(world: Dictionary) -> void:
 	var inventory: Dictionary = world.get("inventory", {})
 	for item_id in _inventory:
 		_inventory[item_id] = int(inventory.get(item_id, 0))
+	# Later-stage sections: keep whatever the save carries, default the rest.
+	_world_extras = _default_world_extras()
+	for key in _world_extras:
+		if world.has(key):
+			_world_extras[key] = world[key].duplicate(true) \
+				if world[key] is Dictionary or world[key] is Array else world[key]
+	# Buildings, placed objects and resource amounts (M.4). Older saves
+	# without these keys keep the current area as-is.
+	var areas: Dictionary = world.get("areas", {}) if world.get("areas") is Dictionary else {}
+	if world.has("buildings") or world.has("furniture") or areas.has("resources"):
+		area_view.apply_state_snapshot(
+			world.get("buildings", []), world.get("furniture", []),
+			areas.get("resources", []))
+		if is_instance_valid(_mini_area):
+			_mini_area.sync_state_from(area_view)
+	if str(areas.get("main_focus", "")) in ["base", "field"] \
+			and str(areas.get("mini_focus", "")) in ["base", "field"]:
+		_main_focus = str(areas["main_focus"])
+		_mini_focus = str(areas["mini_focus"])
+		_update_mini_title()
+	var construction: Dictionary = world.get("construction", {}) \
+		if world.get("construction") is Dictionary else {}
+	_pending_placement_recipe_id = str(construction.get("pending_placement_recipe_id", ""))
+	var anchor: Array = construction.get("pending_placement_anchor", [-1, -1])
+	_pending_placement_anchor = Vector2i(int(anchor[0]), int(anchor[1])) \
+		if anchor.size() == 2 else Vector2i(-1, -1)
+	_selected_recipe_id = ""
+	area_view.hide_placement_preview()
+	var orders: Dictionary = world.get("work_orders", {}) \
+		if world.get("work_orders") is Dictionary else {}
+	_harvest_orders.clear()
+	for entry in orders.get("harvest_orders", []):
+		if entry is Dictionary:
+			var order: Dictionary = entry.duplicate(true)
+			for key in ["id", "quantity", "collected"]:
+				order[key] = int(order.get(key, 0))
+			_harvest_orders.append(order)
+	_next_harvest_order_id = int(orders.get("next_harvest_order_id", _harvest_orders.size() + 1))
+	_pending_resource_id = str(orders.get("pending_resource_id", ""))
+	_harvest_order_notice.text = ""
 	var residents: Array = world.get("residents", [])
+	settler.stop_moving()
 	if not residents.is_empty() and residents[0] is Dictionary:
 		var gard: Dictionary = residents[0]
 		if gard.has("x") and gard.has("y"):
 			settler.position = Vector2(float(gard["x"]), float(gard["y"]))
-		_needs.fullness = float(gard.get("fullness", _needs.fullness))
-		_needs.energy = float(gard.get("energy", _needs.energy))
-		_needs.body_temperature = float(gard.get("body_temperature", _needs.body_temperature))
-	_needs.wake_up()
-	settler.set_sleeping(false)
+		if gard.has("meal_marks") or gard.has("sleeping"):
+			_needs.apply_state(gard)
+		else:
+			# Saves from before the full state: stats only, wake up.
+			_needs.fullness = float(gard.get("fullness", _needs.fullness))
+			_needs.energy = float(gard.get("energy", _needs.energy))
+			_needs.body_temperature = float(gard.get("body_temperature", _needs.body_temperature))
+			_needs.wake_up()
+	settler.set_sleeping(_needs.sleeping)
+	_sleep_skip_button.visible = _needs.sleeping \
+		and not (_clock.minute_of_day >= 360 and _clock.minute_of_day < 1320)
+	_last_warm_note_day = -1
+	_update_camera_targets()
+	_update_daylight()

@@ -9,9 +9,8 @@ extends RefCounted
 ## problem and whether a readable backup exists. Global settings live in a
 ## separate file so loading a slot never rolls them back (appendix M.4).
 ##
-## This step only defines the format and its storage. The title screen and
-## slot picker (M.5 step 2) and wiring the full world state (step 3) come
-## later, so gameplay is unchanged.
+## The title screen and slot picker (M.5 step 2) and the full world
+## state wiring (step 3) live in the main controller and title screen.
 
 const SCHEMA_VERSION := 1
 const SLOT_IDS: Array[String] = ["auto", "slot1", "slot2", "slot3"]
@@ -114,6 +113,7 @@ func list_slots() -> Array[Dictionary]:
 			"schema_version": result.get("schema_version", 0),
 			"meta": result.get("meta", {}),
 			"backup_available": result.get("backup_available", false),
+			"migrated_from": result.get("migrated_from", -1),
 		})
 	return slots
 
@@ -151,6 +151,7 @@ func _read_save_file(path: String) -> Dictionary:
 	if not payload.has("schema_version") or not payload.get("world") is Dictionary:
 		return _fail("corrupted")
 	var version := int(payload["schema_version"])
+	var original_version := version
 	if version > SCHEMA_VERSION:
 		return _fail("unsupported_version", {"schema_version": version})
 	while version < SCHEMA_VERSION:
@@ -168,6 +169,7 @@ func _read_save_file(path: String) -> Dictionary:
 		"schema_version": version,
 		"saved_at": str(payload.get("saved_at", "")),
 		"meta": _rebuild_meta(world, payload.get("meta", {})),
+		"migrated_from": original_version if original_version < SCHEMA_VERSION else -1,
 		"world": world,
 	}
 

@@ -19,6 +19,7 @@ M1 through M4 of 『森のほとり、灯りの家』. The initial map is an 80 
     & 'C:\Users\user\AppData\Local\Programs\Godot\4.8\Godot_v4.8-stable_win64_console.exe' --headless --path . --script res://tests/test_spec_data.gd
     & 'C:\Users\user\AppData\Local\Programs\Godot\4.8\Godot_v4.8-stable_win64_console.exe' --headless --path . --script res://tests/test_save_system.gd
     & 'C:\Users\user\AppData\Local\Programs\Godot\4.8\Godot_v4.8-stable_win64_console.exe' --headless --path . --script res://tests/test_title_screen.gd
+    & 'C:\Users\user\AppData\Local\Programs\Godot\4.8\Godot_v4.8-stable_win64_console.exe' --headless --path . --script res://tests/test_world_save.gd
 
 Construction completes immediately in this prototype. Hauling and the later milestones are outside the implemented scope.
 
@@ -50,9 +51,16 @@ The title screen and slot picker (`scripts/ui/title_screen.gd`, checked by
 `tests/test_title_screen.gd`) now sit in front of the game: つづきから loads
 the newest save, はじめから starts a new game and writes the autosave,
 ロード picks a slot, 設定 edits the separate settings, and the HUD セーブ
-button saves manually. This step restores the clock, inventory and the
-protagonist; wiring the full world state (buildings, areas, orders, the
-morning autosave) is the next step. The current specification is
+button saves manually. The full world state is now saved and restored
+(every `world_keys` entry in `data/save_format.json`: clock, weather,
+residents, buildings, furniture, construction, inventory, reserve
+settings, work orders, unlocks, areas, immigrants, crops, money, Rita,
+travelers, records; sections whose systems arrive in later stages ride
+along unchanged), the autosave fires every morning at 6:00 and on
+important events with a small 保存中… indicator, and corrupt or
+newer-format slots are shown in the picker without being deleted, with
+前の保存に戻す restoring the `.bak` generation
+(`tests/test_world_save.gd`). The current specification is
 `docs/森のほとり、灯りの家_詳細仕様書_v1.14.md`.
 
 ## Art assets (user-generated)

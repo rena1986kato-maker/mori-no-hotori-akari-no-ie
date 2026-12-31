@@ -9,12 +9,13 @@ func _initialize() -> void:
 
 func _run() -> void:
 	var needs = NeedsScript.new()
-	needs.configure({"start": {"fullness": 100.0, "energy": 25.0, "body_temperature": 80.0}, "thresholds": {"sleep": 25.0}})
+	needs.configure({"start": {"fullness": 100.0, "energy": 25.0, "body_temperature": 80.0}, "thresholds": {"sleep": 25.0}, "wake_energy": 90.0})
 	_check(needs.choose_action(0, 720, 0, false, false) == "sleep", "low daytime energy should start recovery sleep")
 	needs.begin_sleep(true)
-	_check(needs.choose_action(0, 720, 0, false, false) == "", "daytime recovery sleep should not wake before energy reaches 60")
-	needs.energy = 60.0
-	_check(needs.choose_action(0, 720, 0, false, false) == "wake", "daytime recovery sleep should wake at energy 60")
+	# Appendix R.1: a daytime nap ends once energy is back to 90.
+	_check(needs.choose_action(0, 720, 0, false, false) == "", "daytime recovery sleep should not wake before energy reaches 90")
+	needs.energy = 90.0
+	_check(needs.choose_action(0, 720, 0, false, false) == "wake", "daytime recovery sleep should wake at energy 90")
 
 	var packed: PackedScene = load("res://scenes/main.tscn")
 	var main: Node = packed.instantiate()

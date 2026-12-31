@@ -11,6 +11,7 @@ const NotificationListScript = preload("res://scripts/ui/notification_list.gd")
 const GoalTrackerScript = preload("res://scripts/ui/goal_tracker.gd")
 const RangeSelectionScript = preload("res://scripts/world/range_selection.gd")
 const ConstructionSystemScript = preload("res://scripts/construction/construction_system.gd")
+const AutonomySystemScript = preload("res://scripts/simulation/autonomy_system.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -51,6 +52,7 @@ var _inventory: Dictionary = {
 	"clay": 0,
 	"berries": 0,
 	"plank": 0,
+	"torch": 0,
 }
 var _pending_resource_id: String = ""
 var _harvest_orders: Array[Dictionary] = []
@@ -78,6 +80,13 @@ var _needs = NeedSimulationScript.new()
 var _fast_forward_multiplier: float = 3.0
 var _ui_refresh_remaining: float = 0.0
 var _last_warm_note_day: int = -1
+# Resident autonomy (appendix R): current life action (moving to /
+# doing sleep, eat, warm), auto-craft progress and its global switch.
+var _autonomy = AutonomySystemScript.new()
+var _life_action: Dictionary = {}
+var _auto_craft_job: Dictionary = {}
+var _auto_craft_enabled: bool = true
+var _auto_craft_toggle: CheckBox
 var _saves = SaveSystemScript.new()
 var _title_layer: CanvasLayer
 var _title_screen: Control
@@ -144,7 +153,15 @@ func _load_simulation_config() -> void:
 		push_error("シミュレーション設定の形式が正しくない")
 		return
 	_clock.configure(data.get("clock", {}))
-	_needs.configure(data.get("needs", {}))
+	_autonomy.load_config()
+	_auto_craft_enabled = bool(_saves.load_settings().get("auto_craft_enabled",
+		_autonomy.auto_craft.get("enabled_default", true)))
+	var needs_config: Dictionary = (data.get("needs", {}) as Dictionary).duplicate(true)
+	# Appendix R is canonical for meal windows and the wake level.
+	if not _autonomy.life.is_empty():
+		needs_config["meal_windows"] = _autonomy.life.get("meal_windows", needs_config.get("meal_windows", []))
+		needs_config["wake_energy"] = float(_autonomy.life.get("wake_energy", 90.0))
+	_needs.configure(needs_config)
 	# Work-order rules (appendix P): kinds, priority, wording.
 	var orders_file := FileAccess.open("res://data/orders.json", FileAccess.READ)
 	if orders_file != null:
@@ -355,6 +372,13 @@ func _build_hud() -> void:
 	_ghost_list_box.name = "GhostList"
 	_ghost_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ghost_scroll.add_child(_ghost_list_box)
+	_auto_craft_toggle = CheckBox.new()
+	_auto_craft_toggle.name = "AutoCraftToggle"
+	_auto_craft_toggle.text = "手が空いたら自動で作る（松明・工事の板材）"
+	_auto_craft_toggle.tooltip_text = "住人が手の空いた時間に、松明を3本まで、板材は工事の不足分だけ作る"
+	_auto_craft_toggle.button_pressed = _auto_craft_enabled
+	_auto_craft_toggle.toggled.connect(set_auto_craft_enabled)
+	stack.add_child(_auto_craft_toggle)
 	var clock_panel := PanelContainer.new()
 	clock_panel.name = "ClockPanel"
 	clock_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
@@ -750,11 +774,12 @@ func _process(delta: float) -> void:
 		# Construction (Q.2/Q.3): the resident carries and builds
 		# when no harvest order or escape move claims them; sleep
 		# interrupts and progress is kept.
-		if advanced_minutes > 0 and not _needs.sleeping \
+		if advanced_minutes > 0 and not _needs.sleeping and _life_action.is_empty() \
 				and _harvest_orders.is_empty() \
 				and _pending_placement_recipe_id.is_empty():
 			advance_construction(advanced_minutes)
 			_send_settler_to_construction()
+			_advance_auto_craft(advanced_minutes)
 	_update_camera_targets()
 	_update_daylight()
 	_ui_refresh_remaining -= delta
@@ -763,37 +788,257 @@ func _process(delta: float) -> void:
 		_update_clock_display()
 		_update_needs_display()
 
+## Life actions (appendix R.1): walk to the bed / food / fire first,
+## recover only after arriving. Interrupted harvest orders and
+## construction keep their progress and resume afterwards.
 func _handle_autonomous_action() -> void:
+	if not _life_action.is_empty():
+		_advance_life_action()
+		return
 	var cell: Vector2i = area_view.world_to_tile(area_view.to_local(settler.global_position))
 	var sheltered: bool = area_view.is_sheltered(cell)
 	var near_fire: bool = area_view.is_near_fire(cell, 4)
 	var action: String = _needs.choose_action(_clock.total_day_index, _clock.minute_of_day, int(_inventory["berries"]), sheltered, near_fire)
 	match action:
-		"sleep":
-			var daytime_recovery: bool = _clock.minute_of_day >= 360 and _clock.minute_of_day < 1320
-			_needs.begin_sleep(daytime_recovery)
-			settler.set_sleeping(true)
-			settler.show_bubble("眠くなった。おやすみ。")
-			_sleep_skip_button.visible = not daytime_recovery
+		"sleep", "eat", "warm":
+			_begin_life_action(action)
 		"wake":
 			_needs.wake_up()
 			settler.set_sleeping(false)
 			_resume_pending_instruction()
-			settler.show_bubble("朝だな。")
+			settler.show_bubble(_autonomy.message("wake", "朝だな。"))
 			_sleep_skip_button.visible = false
-		"eat":
-			_inventory["berries"] = int(_inventory["berries"]) - 1
-			_needs.eat(_clock.total_day_index, _clock.minute_of_day)
-			settler.stop_moving()
-			settler.show_bubble("木の実を食べる。")
-			_resume_pending_resource_order()
-			_refresh_inventory()
 		"hungry":
-			settler.show_bubble("食べ物がないな。")
+			settler.show_bubble(_autonomy.message("hungry", "食べ物がないな。"))
+
+
+func _settler_cell() -> Vector2i:
+	return area_view.world_to_tile(area_view.to_local(settler.global_position))
+
+
+## Nearest walkable cell beside any object of the given kinds
+## (adjacent counts; the footprint itself may be unwalkable).
+func _cell_beside_kinds(kinds: Array, start: Vector2i) -> Vector2i:
+	var best := Vector2i(-1, -1)
+	var best_distance := 2147483647
+	for object_data in area_view.get_object_snapshot():
+		if not kinds.has(str(object_data.get("kind", ""))):
+			continue
+		var anchor_data: Array = object_data.get("anchor", [0, 0])
+		var size_data: Array = object_data.get("footprint", [1, 1])
+		var anchor := Vector2i(int(anchor_data[0]), int(anchor_data[1]))
+		var size := Vector2i(int(size_data[0]), int(size_data[1]))
+		for y in range(anchor.y - 1, anchor.y + size.y + 1):
+			for x in range(anchor.x - 1, anchor.x + size.x + 1):
+				var candidate := Vector2i(x, y)
+				if not area_view.is_tile_walkable(candidate):
+					continue
+				var distance := candidate.distance_squared_to(start)
+				if distance < best_distance and not area_view.find_path(start, candidate).is_empty():
+					best_distance = distance
+					best = candidate
+	return best
+
+
+func _indoor_cell(start: Vector2i) -> Vector2i:
+	for building in area_view.get_building_snapshot():
+		if not bool(building.get("is_room", false)):
+			continue
+		var anchor_data: Array = building.get("anchor", [0, 0])
+		var size_data: Array = building.get("footprint", [0, 0])
+		var anchor := Vector2i(int(anchor_data[0]), int(anchor_data[1]))
+		var size := Vector2i(int(size_data[0]), int(size_data[1]))
+		var best := Vector2i(-1, -1)
+		var best_distance := 2147483647
+		for y in range(anchor.y + 1, anchor.y + size.y - 1):
+			for x in range(anchor.x + 1, anchor.x + size.x - 1):
+				var candidate := Vector2i(x, y)
+				if area_view.is_tile_walkable(candidate) \
+						and candidate.distance_squared_to(start) < best_distance \
+						and not area_view.find_path(start, candidate).is_empty():
+					best_distance = candidate.distance_squared_to(start)
+					best = candidate
+		if best.x >= 0:
+			return best
+	return Vector2i(-1, -1)
+
+
+## Where a life action happens: {cell, place_kind, fallback}.
+## Sleep: own bed/grass bed, else beside the fire, else indoors,
+## else here. Eat: storage box / stove, else here (stockpile).
+## Warm: beside fire/stove within the radius, else indoors, else here.
+func _life_action_place(kind: String) -> Dictionary:
+	var start := _settler_cell()
+	match kind:
+		"sleep":
+			for place_kind in ["bed", "grass_bed"]:
+				var cell := _cell_beside_kinds([place_kind], start)
+				if cell.x >= 0:
+					return {"cell": cell, "place_kind": place_kind, "fallback": false}
+			var fire_cell := _cell_beside_kinds(["campfire", "stove"], start)
+			if fire_cell.x >= 0:
+				return {"cell": fire_cell, "place_kind": "ground", "fallback": false}
+			var indoor := _indoor_cell(start)
+			if indoor.x >= 0:
+				return {"cell": indoor, "place_kind": "ground", "fallback": false}
+		"eat":
+			var cell := _cell_beside_kinds(_autonomy.life.get("food_place_kinds", ["storage_box", "stove"]), start)
+			if cell.x >= 0:
+				return {"cell": cell, "place_kind": "food", "fallback": false}
+			return {"cell": start, "place_kind": "food", "fallback": false}
 		"warm":
+			var radius := int(_autonomy.life.get("warm_radius_tiles", 4))
+			if area_view.is_near_fire(start, radius) or area_view.is_indoor(start):
+				return {"cell": start, "place_kind": "warm", "fallback": false}
+			var fire_cell := _cell_beside_kinds(["campfire", "stove"], start)
+			if fire_cell.x >= 0:
+				return {"cell": fire_cell, "place_kind": "warm", "fallback": false}
+			var indoor := _indoor_cell(start)
+			if indoor.x >= 0:
+				return {"cell": indoor, "place_kind": "warm", "fallback": false}
+	return {"cell": start, "place_kind": "ground", "fallback": true}
+
+
+func _begin_life_action(kind: String) -> void:
+	var place := _life_action_place(kind)
+	var cell: Vector2i = place["cell"]
+	_life_action = {
+		"kind": kind,
+		"phase": "moving",
+		"target": [cell.x, cell.y],
+		"place_kind": str(place.get("place_kind", "ground")),
+		"fallback": bool(place.get("fallback", false)),
+	}
+	# Interrupting work keeps its progress (orders stay queued,
+	# ghost progress is stored on the ghost); auto-craft restarts.
+	_auto_craft_job = {}
+	settler.stop_moving()
+	var bubble_key: String = str({"sleep": "go_sleep", "eat": "go_eat", "warm": "go_warm"}.get(kind, ""))
+	if cell == _settler_cell():
+		_arrive_life_action()
+	else:
+		settler.show_bubble(_autonomy.message(bubble_key, ""))
+		var path: Array[Vector2i] = area_view.find_path(_settler_cell(), cell)
+		if path.is_empty():
+			_life_action["fallback"] = true
+			_life_action["target"] = [_settler_cell().x, _settler_cell().y]
+			_arrive_life_action()
+		else:
+			settler.follow_path(path, area_view.tile_size)
+
+
+func _arrive_life_action() -> void:
+	_life_action["phase"] = "doing"
+	match str(_life_action.get("kind", "")):
+		"sleep":
+			var quality := _autonomy.sleep_quality(str(_life_action.get("place_kind", "ground")))
+			if bool(_life_action.get("fallback", false)):
+				quality *= float(_autonomy.life.get("unreachable_recovery_factor", 0.5))
+			_needs.sleep_quality = quality
+			var daytime_recovery: bool = _clock.minute_of_day >= 360 and _clock.minute_of_day < 1320
+			_needs.begin_sleep(daytime_recovery)
+			settler.set_sleeping(true)
+			settler.show_bubble(_autonomy.message("sleep_here", "眠くなった。おやすみ。"))
+			_sleep_skip_button.visible = not daytime_recovery
+		"eat":
+			if int(_inventory["berries"]) > 0:
+				_inventory["berries"] = int(_inventory["berries"]) - 1
+				_needs.eat(_clock.total_day_index, _clock.minute_of_day)
+				settler.show_bubble(_autonomy.message("eat", "木の実を食べる。"))
+				_refresh_inventory()
+			_finish_life_action()
+		"warm":
+			_needs.warm_fallback = bool(_life_action.get("fallback", false))
 			if _last_warm_note_day != _clock.total_day_index:
 				_last_warm_note_day = _clock.total_day_index
-				settler.show_bubble("あたたかい。")
+				settler.show_bubble(_autonomy.message("warm", "あたたかい。"))
+
+
+func _finish_life_action() -> void:
+	_life_action = {}
+	_needs.warm_fallback = false
+	_resume_pending_instruction()
+
+
+func _advance_life_action() -> void:
+	var kind := str(_life_action.get("kind", ""))
+	if str(_life_action.get("phase", "")) == "moving":
+		if not settler.is_moving:
+			_arrive_life_action()
+		return
+	match kind:
+		"sleep":
+			var action: String = _needs.choose_action(_clock.total_day_index,
+				_clock.minute_of_day, int(_inventory["berries"]), false, false)
+			if action == "wake":
+				_needs.wake_up()
+				settler.set_sleeping(false)
+				_sleep_skip_button.visible = false
+				settler.show_bubble(_autonomy.message("wake", "朝だな。"))
+				_finish_life_action()
+		"warm":
+			if _needs.body_temperature >= float(_autonomy.life.get("warm_target_temperature", 70.0)):
+				_finish_life_action()
+		_:
+			_finish_life_action()
+
+
+## Auto-craft (R.2): only with free hands. Torches to the stock
+## target; planks only for a waiting ghost's deficit. Materials are
+## taken on completion, so an interruption loses nothing.
+func _advance_auto_craft(minutes: int) -> void:
+	if minutes <= 0 or not _auto_craft_enabled:
+		return
+	if _auto_craft_job.is_empty():
+		if _autonomy.evening_blocks_new_work(_clock.minute_of_day):
+			return
+		# Construction that can proceed claims the resident first;
+		# auto-craft fills the wait (e.g. planks for a ghost).
+		for ghost in _ghosts:
+			if ConstructionSystemScript.is_fully_delivered(ghost):
+				return
+			for item_id in ConstructionSystemScript.remaining_materials(ghost):
+				if int(_inventory.get(item_id, 0)) > 0:
+					return
+		var remaining_list: Array = []
+		for ghost in _ghosts:
+			remaining_list.append(ConstructionSystemScript.remaining_materials(ghost))
+		var reserve: Dictionary = _world_extras.get("reserve_settings", {})
+		var plan: Dictionary = _autonomy.plan_auto_craft(_inventory, remaining_list,
+			reserve, _auto_craft_enabled)
+		if plan.is_empty():
+			return
+		_auto_craft_job = {"item_id": str(plan["item_id"]),
+			"costs": plan["costs"], "progress_minutes": 0}
+	_auto_craft_job["progress_minutes"] = int(_auto_craft_job.get("progress_minutes", 0)) + minutes
+	if int(_auto_craft_job["progress_minutes"]) < _autonomy.craft_minutes():
+		return
+	var costs: Dictionary = _auto_craft_job.get("costs", {})
+	for item_id in costs:
+		if int(_inventory.get(item_id, 0)) < int(costs[item_id]):
+			_auto_craft_job = {}
+			return
+	for item_id in costs:
+		_inventory[item_id] = int(_inventory[item_id]) - int(costs[item_id])
+	var made := str(_auto_craft_job.get("item_id", ""))
+	_inventory[made] = int(_inventory.get(made, 0)) + 1
+	_auto_craft_job = {}
+	settler.show_bubble(_autonomy.message("auto_craft_" + made, "作った。"))
+	_refresh_inventory()
+
+
+func set_auto_craft_enabled(enabled: bool) -> void:
+	_auto_craft_enabled = enabled
+	if not enabled:
+		_auto_craft_job = {}
+	var settings: Dictionary = _saves.load_settings()
+	settings["auto_craft_enabled"] = enabled
+	_saves.save_settings(settings)
+
+
+func get_life_action_snapshot() -> Dictionary:
+	return _life_action.duplicate(true)
+
 
 func _update_clock_display() -> void:
 	_clock_label.text = "%s　%s\n%s　｜　表示: %s" % [
@@ -804,7 +1049,12 @@ func _update_clock_display() -> void:
 	]
 
 func _update_needs_display() -> void:
-	var action_text := "睡眠中" if _needs.sleeping else ("移動・作業中" if settler.is_moving else "休憩中")
+	var life_text: String = str({"sleep": "寝床へ移動中", "eat": "食事へ移動中", "warm": "暖を取りに移動中"}.get(
+		str(_life_action.get("kind", "")), ""))
+	var action_text: String = "睡眠中" if _needs.sleeping else (
+		life_text if not _life_action.is_empty() and str(_life_action.get("phase", "")) == "moving"
+		else ("暖まっている" if str(_life_action.get("kind", "")) == "warm"
+		else ("移動・作業中" if settler.is_moving else "休憩中")))
 	_needs_label.text = "満腹 %d　体力 %d　体温 %d\nいま: %s" % [
 		roundi(_needs.fullness), roundi(_needs.energy), roundi(_needs.body_temperature), action_text
 	]
@@ -905,8 +1155,9 @@ func _on_sleep_skip_pressed() -> void:
 	_needs.advance(advanced_minutes, absolute_start_minute, false, area_view.is_sheltered(cell), area_view.is_near_fire(cell, 4))
 	_needs.wake_up()
 	settler.set_sleeping(false)
+	_life_action = {}
 	_resume_pending_instruction()
-	settler.show_bubble("朝だな。")
+	settler.show_bubble(_autonomy.message("wake", "朝だな。"))
 	_sleep_skip_button.visible = false
 	area_view.advance_day(_clock.total_day_index)
 	_update_clock_display()
@@ -1609,6 +1860,12 @@ func advance_construction(minutes: int) -> void:
 	if _ghosts.is_empty():
 		return
 	for ghost in ConstructionSystemScript.ordered_ghosts(_ghosts):
+		# R.3: after 18:00 do not start new construction; work
+		# already carried to or in progress may finish.
+		if _autonomy.evening_blocks_new_work(_clock.minute_of_day) \
+				and int(ghost.get("progress_minutes", 0)) <= 0 \
+				and (ghost.get("delivered", {}) as Dictionary).is_empty():
+			continue
 		var state: String = _construction.advance(ghost, minutes, _inventory)
 		if state == "waiting_materials":
 			continue
@@ -1983,6 +2240,12 @@ func _dispatch_current_harvest_order() -> void:
 		if _needs.sleeping:
 			return
 		var order: Dictionary = _harvest_orders[0]
+		# R.3: after 18:00 do not start a new (non-urgent) order;
+		# one already under way may finish.
+		if int(order.get("collected", 0)) <= 0 and _autonomy.evening_blocks_new_work(
+				_clock.minute_of_day, bool(order.get("urgent", false))):
+			_refresh_harvest_order_list()
+			return
 		if _target_met(order):
 			add_notification("info", str(_order_messages.get("target_done", "%sが目標の%d個になった。")) % [order.get("name", "素材"), int(order.get("quantity", 0))])
 			_harvest_orders.pop_front()
@@ -2047,7 +2310,7 @@ func _harvest_for_current_order() -> void:
 	_refresh_harvest_order_list()
 
 func _on_settler_arrived() -> void:
-	if _clock.paused or _needs.sleeping:
+	if _clock.paused or _needs.sleeping or not _life_action.is_empty():
 		return
 	if not _pending_placement_recipe_id.is_empty():
 		_complete_pending_placement()
@@ -2070,9 +2333,10 @@ func _on_settler_arrived() -> void:
 	_status_label.text = "%sを1個集めた。残り%d個。" % [result.get("name", "素材"), result.get("remaining", 0)]
 
 func _refresh_inventory() -> void:
-	_inventory_label.text = "在庫　木材 %d　枝 %d　石 %d\n　　　草 %d　粘土 %d　木の実 %d\n　　　板材 %d" % [
+	_inventory_label.text = "在庫　木材 %d　枝 %d　石 %d\n　　　草 %d　粘土 %d　木の実 %d\n　　　板材 %d　松明 %d" % [
 		_inventory["wood"], _inventory["branch"], _inventory["stone"],
-		_inventory["grass"], _inventory["clay"], _inventory["berries"], _inventory["plank"]
+		_inventory["grass"], _inventory["clay"], _inventory["berries"], _inventory["plank"],
+		int(_inventory.get("torch", 0))
 	]
 	_refresh_goal_card(false)
 
@@ -2208,6 +2472,9 @@ func snapshot_world() -> Dictionary:
 		"y": settler.position.y,
 	}
 	gard.merge(_needs.get_state())
+	# R.4: current life action rides along; old saves read as idle.
+	gard["life_action"] = _life_action.duplicate(true)
+	gard["auto_craft_job"] = _auto_craft_job.duplicate(true)
 	var world := {
 		"clock": {
 			"year": _clock.year,
@@ -2324,7 +2591,30 @@ func apply_world(world: Dictionary) -> void:
 			_needs.energy = float(gard.get("energy", _needs.energy))
 			_needs.body_temperature = float(gard.get("body_temperature", _needs.body_temperature))
 			_needs.wake_up()
+	_life_action = {}
+	_auto_craft_job = {}
+	if not residents.is_empty() and residents[0] is Dictionary:
+		var saved_action = residents[0].get("life_action", {})
+		if saved_action is Dictionary and not saved_action.is_empty():
+			_life_action = saved_action.duplicate(true)
+		var saved_job = residents[0].get("auto_craft_job", {})
+		if saved_job is Dictionary:
+			_auto_craft_job = saved_job.duplicate(true)
 	settler.set_sleeping(_needs.sleeping)
+	# Resume walking to the life-action place after a load (R.4).
+	if str(_life_action.get("phase", "")) == "moving" and not _needs.sleeping:
+		var target_data: Array = _life_action.get("target", [])
+		if target_data.size() == 2:
+			var target := Vector2i(int(target_data[0]), int(target_data[1]))
+			if target == _settler_cell():
+				_arrive_life_action()
+			else:
+				var path: Array[Vector2i] = area_view.find_path(_settler_cell(), target)
+				if path.is_empty():
+					_life_action["fallback"] = true
+					_arrive_life_action()
+				else:
+					settler.follow_path(path, area_view.tile_size)
 	_sleep_skip_button.visible = _needs.sleeping \
 		and not (_clock.minute_of_day >= 360 and _clock.minute_of_day < 1320)
 	_last_warm_note_day = -1

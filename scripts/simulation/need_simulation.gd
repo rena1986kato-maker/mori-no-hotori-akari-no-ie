@@ -4,6 +4,9 @@ var fullness: float = 100.0
 var energy: float = 100.0
 var body_temperature: float = 80.0
 var sleeping: bool = false
+# Appendix R: recovery depends on where the resident actually is.
+var sleep_quality: float = 1.0
+var warm_fallback: bool = false
 var _config: Dictionary = {}
 var _last_eat_absolute_minute: int = -1
 var _last_hunger_warning_day: int = -1
@@ -23,12 +26,15 @@ func advance(game_minutes: int, absolute_start_minute: int, is_working: bool, in
 		var absolute_minute := absolute_start_minute + offset
 		var minute_of_day := posmod(absolute_minute, 1440)
 		if sleeping:
-			energy += float(rates.get("energy_gain_sleeping", 15.0)) / 60.0
+			energy += float(rates.get("energy_gain_sleeping", 15.0)) * sleep_quality / 60.0
 		else:
 			fullness -= float(rates.get("fullness_loss_awake", 6.0)) / 60.0
 			var energy_rate := float(rates.get("energy_loss_working", 5.0)) if is_working else float(rates.get("energy_loss_living", 2.0))
 			energy -= energy_rate / 60.0
-		if indoors:
+		if warm_fallback:
+			# R.1: cannot reach fire or indoors; recover here at half.
+			body_temperature += float(rates.get("body_temperature_gain_indoors", 10.0)) * 0.5 / 60.0
+		elif indoors:
 			body_temperature += float(rates.get("body_temperature_gain_indoors", 10.0)) / 60.0
 		elif near_fire:
 			body_temperature += float(rates.get("body_temperature_gain_near_fire", 20.0)) / 60.0
@@ -41,12 +47,16 @@ func advance(game_minutes: int, absolute_start_minute: int, is_working: bool, in
 func choose_action(day_index: int, minute_of_day: int, food_count: int, indoors: bool, near_fire: bool) -> String:
 	var thresholds: Dictionary = _config.get("thresholds", {})
 	if sleeping:
-		if _sleep_until_energy_recovery:
-			return "wake" if energy >= 60.0 else ""
-		if minute_of_day >= 360 and minute_of_day < 1320:
+		# R.1: wake at 6:00, or once energy is back to the wake level
+		# (a daytime nap ends there too).
+		if energy >= float(_config.get("wake_energy", 90.0)):
+			return "wake"
+		if not _sleep_until_energy_recovery and minute_of_day >= 360 and minute_of_day < 1320:
 			return "wake"
 		return ""
-	if energy <= float(thresholds.get("sleep", 25.0)) or minute_of_day >= 1320 or minute_of_day < 360:
+	if energy <= float(thresholds.get("sleep", 25.0)) \
+			or ((minute_of_day >= 1320 or minute_of_day < 360)
+				and energy < float(_config.get("wake_energy", 90.0))):
 		return "sleep"
 	var slot := _meal_slot(minute_of_day)
 	var absolute_minute := day_index * 1440 + minute_of_day
@@ -58,7 +68,9 @@ func choose_action(day_index: int, minute_of_day: int, food_count: int, indoors:
 	if fullness <= float(thresholds.get("hunger_warning", 10.0)) and food_count <= 0 and _last_hunger_warning_day != day_index:
 		_last_hunger_warning_day = day_index
 		return "hungry"
-	if body_temperature <= float(thresholds.get("warm", 35.0)) and (indoors or near_fire):
+	# R.1: head for fire/indoors first; recovery starts on arrival,
+	# so the wish to warm up does not require already being there.
+	if body_temperature <= float(thresholds.get("warm", 35.0)):
 		return "warm"
 	return ""
 
@@ -89,6 +101,8 @@ func get_state() -> Dictionary:
 		"last_hunger_warning_day": _last_hunger_warning_day,
 		"meal_marks": _meal_marks.duplicate(true),
 		"sleep_until_energy_recovery": _sleep_until_energy_recovery,
+		"sleep_quality": sleep_quality,
+		"warm_fallback": warm_fallback,
 	}
 
 func apply_state(state: Dictionary) -> void:
@@ -101,6 +115,8 @@ func apply_state(state: Dictionary) -> void:
 	var marks = state.get("meal_marks", {})
 	_meal_marks = marks.duplicate(true) if marks is Dictionary else {}
 	_sleep_until_energy_recovery = bool(state.get("sleep_until_energy_recovery", false))
+	sleep_quality = float(state.get("sleep_quality", 1.0))
+	warm_fallback = bool(state.get("warm_fallback", false))
 
 func _meal_slot(minute_of_day: int) -> String:
 	for window in _config.get("meal_windows", []):

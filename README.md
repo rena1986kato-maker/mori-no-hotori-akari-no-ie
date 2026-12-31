@@ -74,7 +74,7 @@ important events with a small 保存中… indicator, and corrupt or
 newer-format slots are shown in the picker without being deleted, with
 前の保存に戻す restoring the `.bak` generation
 (`tests/test_world_save.gd`). The current specification is
-`docs/森のほとり、灯りの家_詳細仕様書_v1.20.md`.
+`docs/森のほとり、灯りの家_詳細仕様書_v1.22.md`.
 
 HUD panels （指示／時計／小窓／通知） toggle from the top row or keys
 1-4 / Tab, with a notification list (max 5 shown / 20 kept, same text
@@ -111,3 +111,14 @@ right-click cancels) and the shortage notification's per-material
 "採取指示を出す" button (queues a target order for the deficit plus
 stock, only when pressed) are implemented too (P.4.2,
 `tests/test_range_and_shortage.gd`).
+
+Resident autonomy (spec v1.22 appendix R.5 step 1, `data/autonomy.json`,
+`scripts/simulation/autonomy_system.gd`, `tests/test_autonomy.gd`): the
+resident walks to their bed / food place / campfire before recovering
+(sleep quality by bed, meal +35 on arrival, warming until body
+temperature 70), interrupted harvest orders and construction keep
+their progress and resume, idle time auto-crafts torches up to a stock
+of 3 and planks only for a waiting ghost's deficit (reserved materials
+are never used; the global on/off switch is a global setting), no new
+non-urgent work starts after 18:00, and the current life action is
+saved and resumed on load.

@@ -26,6 +26,10 @@ var _mini_camera: Camera2D
 var _mini_area: Node2D
 var _mini_settler: Node2D
 var _harvest_quantity: SpinBox
+var _harvest_target_toggle: CheckBox
+var _harvest_urgent_toggle: CheckBox
+var _order_messages: Dictionary = {}
+var _order_max_quantity: int = 99
 var _harvest_order_list: VBoxContainer
 var _harvest_order_notice: Label
 var _main_focus: String = "base"
@@ -118,6 +122,13 @@ func _load_simulation_config() -> void:
 		return
 	_clock.configure(data.get("clock", {}))
 	_needs.configure(data.get("needs", {}))
+	# Work-order rules (appendix P): kinds, priority, wording.
+	var orders_file := FileAccess.open("res://data/orders.json", FileAccess.READ)
+	if orders_file != null:
+		var orders_data = JSON.parse_string(orders_file.get_as_text())
+		if orders_data is Dictionary:
+			_order_messages = orders_data.get("messages", {})
+			_order_max_quantity = int(orders_data.get("max_quantity", 99))
 	_fast_forward_multiplier = float(data.get("clock", {}).get("fast_forward_multiplier", 3.0))
 	_crafting.load_catalog()
 
@@ -254,7 +265,7 @@ func _build_hud() -> void:
 	_harvest_quantity = SpinBox.new()
 	_harvest_quantity.name = "HarvestQuantity"
 	_harvest_quantity.min_value = 1
-	_harvest_quantity.max_value = 99
+	_harvest_quantity.max_value = _order_max_quantity
 	_harvest_quantity.step = 1
 	_harvest_quantity.value = 1
 	_harvest_quantity.custom_minimum_size.x = 90
@@ -264,6 +275,18 @@ func _build_hud() -> void:
 	_style_label(quantity_help, 12, Color("b8a888"))
 	harvest_controls.add_child(quantity_help)
 	stack.add_child(harvest_controls)
+	var order_kind_controls := HBoxContainer.new()
+	_harvest_target_toggle = CheckBox.new()
+	_harvest_target_toggle.name = "HarvestTargetToggle"
+	_harvest_target_toggle.text = "目標数まで"
+	_harvest_target_toggle.tooltip_text = "採取数を「在庫が何個になるまで」として指示する"
+	order_kind_controls.add_child(_harvest_target_toggle)
+	_harvest_urgent_toggle = CheckBox.new()
+	_harvest_urgent_toggle.name = "HarvestUrgentToggle"
+	_harvest_urgent_toggle.text = "緊急"
+	_harvest_urgent_toggle.tooltip_text = "指示リストの先頭へ割り込ませる"
+	order_kind_controls.add_child(_harvest_urgent_toggle)
+	stack.add_child(order_kind_controls)
 	_harvest_order_notice = Label.new()
 	_harvest_order_notice.name = "HarvestOrderNotice"
 	_harvest_order_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -433,6 +456,7 @@ func set_panel_visible(panel_id: String, visible: bool) -> void:
 		_hud_toggle_buttons[panel_id].set_pressed_no_signal(visible)
 	_save_hud_visibility()
 	_refresh_goal_card(false)
+	_refresh_harvest_order_list()
 
 
 func is_panel_visible(panel_id: String) -> bool:
@@ -918,7 +942,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	var start: Vector2i = area_view.world_to_tile(area_view.to_local(settler.global_position))
 	var path: Array[Vector2i] = area_view.find_path(start, target)
 	if path.is_empty():
-		_status_label.text = "そこまでの道が見つからない。"
+		# Lost / no route (appendix C/P.3): bubble + quiet notification.
+		_status_label.text = str(_order_messages.get("no_path", "そこまでの道が見つからない。"))
+		settler.show_bubble(str(_order_messages.get("no_path_bubble", "道が分からない…")))
+		add_notification("info", _status_label.text)
 		return
 	settler.follow_path(path, area_view.tile_size)
 	_status_label.text = "移動先を指示した。ガルドが自動で歩いている。"
@@ -1079,31 +1106,80 @@ func _complete_pending_placement() -> void:
 
 func _order_harvest(resource: Dictionary) -> void:
 	var quantity := roundi(_harvest_quantity.value) if is_instance_valid(_harvest_quantity) else 1
-	var order_id := enqueue_harvest_order(str(resource.get("id", "")), quantity)
+	var kind := "target" if is_instance_valid(_harvest_target_toggle) and _harvest_target_toggle.button_pressed else "normal"
+	var urgent := is_instance_valid(_harvest_urgent_toggle) and _harvest_urgent_toggle.button_pressed
+	var order_id := enqueue_harvest_order(str(resource.get("id", "")), quantity, kind, urgent)
 	if order_id < 0:
 		_status_label.text = "その素材はもう採れない。"
 		return
-	_status_label.text = "%sを%d個集める指示を予約した。" % [resource.get("name", "素材"), quantity]
+	if order_id == 0:
+		_status_label.text = str(_order_messages.get("target_already_met", "%sはもう目標の%d個ある。")) % [resource.get("name", "素材"), quantity]
+		return
+	if kind == "target":
+		_status_label.text = "%sを在庫%d個まで集める指示を予約した。" % [resource.get("name", "素材"), quantity]
+	else:
+		_status_label.text = "%sを%d個集める指示を予約した。" % [resource.get("name", "素材"), quantity]
 
-func enqueue_harvest_order(resource_id: String, quantity: int) -> int:
+
+## Priority rank (appendix P.1): urgent first, then normal, then target.
+func _order_rank(order: Dictionary) -> int:
+	if bool(order.get("urgent", false)):
+		return 0
+	return 2 if str(order.get("kind", "normal")) == "target" else 1
+
+
+func _target_met(order: Dictionary) -> bool:
+	return str(order.get("kind", "normal")) == "target" and int(_inventory.get(str(order.get("item_id", "")), 0)) >= int(order.get("quantity", 0))
+
+
+## Queues a harvest order. kind "normal" collects `quantity` more;
+## kind "target" collects until the inventory holds `quantity` (judged
+## from the inventory, so other work counts too). Returns the order id,
+## 0 when a target is already met, -1 when the material cannot be taken.
+func enqueue_harvest_order(resource_id: String, quantity: int, kind: String = "normal", urgent: bool = false) -> int:
 	if quantity <= 0:
 		return -1
+	quantity = mini(quantity, _order_max_quantity)
 	var resource: Dictionary = area_view.get_resource_by_id(resource_id)
 	if resource.is_empty() or int(resource.get("amount", 0)) <= 0:
 		return -1
+	var item_id := str(resource.get("item_id", ""))
+	if kind == "target":
+		if int(_inventory.get(item_id, 0)) >= quantity:
+			return 0
+		# One target per material: raise the existing one instead of
+		# queueing a duplicate that would collect twice (P.1).
+		for existing in _harvest_orders:
+			if str(existing.get("kind", "normal")) == "target" and str(existing.get("item_id", "")) == item_id:
+				existing["quantity"] = maxi(int(existing.get("quantity", 0)), quantity)
+				if urgent:
+					existing["urgent"] = true
+				_refresh_harvest_order_list()
+				return int(existing.get("id", 0))
 	var order_id := _next_harvest_order_id
 	_next_harvest_order_id += 1
-	_harvest_orders.append({
+	var order := {
 		"id": order_id,
-		"item_id": str(resource.get("item_id", "")),
+		"item_id": item_id,
 		"name": str(resource.get("name", "素材")),
 		"quantity": quantity,
 		"collected": 0,
-		"resource_id": resource_id
-	})
+		"resource_id": resource_id,
+		"kind": kind,
+		"urgent": urgent,
+	}
+	var rank := _order_rank(order)
+	var insert_index := _harvest_orders.size()
+	for index in range(_harvest_orders.size()):
+		if _order_rank(_harvest_orders[index]) > rank:
+			insert_index = index
+			break
+	_harvest_orders.insert(insert_index, order)
 	_harvest_order_notice.text = ""
 	_refresh_harvest_order_list()
-	if _harvest_orders.size() == 1:
+	if insert_index == 0:
+		if _harvest_orders.size() > 1:
+			settler.stop_moving()
 		_dispatch_current_harvest_order()
 	return order_id
 
@@ -1157,7 +1233,11 @@ func _refresh_harvest_order_list() -> void:
 		row.name = "HarvestOrderRow_%d" % int(order.get("id", 0))
 		var label := Label.new()
 		var state_prefix := "▶ " if index == 0 else "　"
-		label.text = "%s%s %d/%d個" % [state_prefix, order.get("name", "素材"), int(order.get("collected", 0)), int(order.get("quantity", 0))]
+		var urgent_prefix := "【緊急】" if bool(order.get("urgent", false)) else ""
+		if str(order.get("kind", "normal")) == "target":
+			label.text = "%s%s%s 目標%d個（在庫%d）" % [state_prefix, urgent_prefix, order.get("name", "素材"), int(order.get("quantity", 0)), int(_inventory.get(str(order.get("item_id", "")), 0))]
+		else:
+			label.text = "%s%s%s %d/%d個" % [state_prefix, urgent_prefix, order.get("name", "素材"), int(order.get("collected", 0)), int(order.get("quantity", 0))]
 		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_style_label(label, 13)
 		row.add_child(label)
@@ -1203,6 +1283,11 @@ func _dispatch_current_harvest_order() -> void:
 		if _needs.sleeping:
 			return
 		var order: Dictionary = _harvest_orders[0]
+		if _target_met(order):
+			add_notification("info", str(_order_messages.get("target_done", "%sが目標の%d個になった。")) % [order.get("name", "素材"), int(order.get("quantity", 0))])
+			_harvest_orders.pop_front()
+			_refresh_harvest_order_list()
+			continue
 		var start: Vector2i = area_view.world_to_tile(area_view.to_local(settler.global_position))
 		var resource_id := _find_resource_for_order(order, start)
 		if resource_id.is_empty():
@@ -1221,9 +1306,10 @@ func _dispatch_current_harvest_order() -> void:
 
 func _fail_current_harvest_order(order: Dictionary) -> void:
 	var material_name := str(order.get("name", "素材"))
-	var message := "%sが尽きた。採れる場所がないため次の指示へ進む。" % material_name
+	var message := str(_order_messages.get("exhausted", "%sが尽きた。採れる場所がないため次の指示へ進む。")) % material_name
 	_harvest_order_notice.text = message
 	settler.show_bubble(message)
+	add_notification("shortage", message)
 	_status_label.text = message
 	_harvest_orders.pop_front()
 	_refresh_harvest_order_list()
@@ -1248,7 +1334,11 @@ func _harvest_for_current_order() -> void:
 	_inventory[item_id] = int(_inventory.get(item_id, 0)) + amount
 	order["collected"] = int(order.get("collected", 0)) + amount
 	_refresh_inventory()
-	if int(order["collected"]) >= int(order["quantity"]):
+	if _target_met(order):
+		add_notification("info", str(_order_messages.get("target_done", "%sが目標の%d個になった。")) % [order.get("name", "素材"), int(order.get("quantity", 0))])
+		_finish_current_harvest_order()
+		return
+	if str(order.get("kind", "normal")) != "target" and int(order["collected"]) >= int(order["quantity"]):
 		_finish_current_harvest_order()
 		return
 	if int(result.get("remaining", 0)) <= 0:
@@ -1496,6 +1586,9 @@ func apply_world(world: Dictionary) -> void:
 			var order: Dictionary = entry.duplicate(true)
 			for key in ["id", "quantity", "collected"]:
 				order[key] = int(order.get(key, 0))
+			if not order.has("kind"):
+				order["kind"] = "normal"
+			order["urgent"] = bool(order.get("urgent", false))
 			_harvest_orders.append(order)
 	_next_harvest_order_id = int(orders.get("next_harvest_order_id", _harvest_orders.size() + 1))
 	_pending_resource_id = str(orders.get("pending_resource_id", ""))

@@ -61,7 +61,7 @@ important events with a small 保存中… indicator, and corrupt or
 newer-format slots are shown in the picker without being deleted, with
 前の保存に戻す restoring the `.bak` generation
 (`tests/test_world_save.gd`). The current specification is
-`docs/森のほとり、灯りの家_詳細仕様書_v1.16.md`.
+`docs/森のほとり、灯りの家_詳細仕様書_v1.17.md`.
 
 HUD panels （指示／時計／小窓／通知） toggle from the top row or keys
 1-4 / Tab, with a notification list (max 5 shown / 20 kept, same text
@@ -86,3 +86,11 @@ being committed:
 - `assets/buildings/hut_broken.png` / `hut_repaired.png` — hunter hut before/after roof repair
 
 Ground, river, campfire, day/night tinting, and UI remain procedural drawing.
+
+Work-order kinds (spec v1.17 appendix P, `data/orders.json`,
+`tests/test_order_kinds.gd`): harvest orders are normal (collect N
+more), target-count (collect until the inventory holds N, judged from
+the inventory), or urgent (jumps to the front); priority is
+urgent > normal > target, a met target is not queued, and exhausted /
+no-route orders report by bubble and notification. Range-drag orders
+and the shortage-notification action button are the next slice (P.4.2).

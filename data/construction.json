@@ -1,1 +1,64 @@
-{"appendix":"Q","build_minutes":{"furniture":30,"large_building":240,"small_building":60},"carry_capacity":5,"carry_trip_minutes":5,"category_by_recipe":{"bed":"furniture","campfire":"small_building","grass_bed":"furniture","roof_repair":"small_building","storage_box":"furniture","stove":"small_building"},"messages":{"construction_done":"%sができた。","ghost_cancelled":"%sの設計図を取り消した。運んだ材料は全量戻った。","ghost_placed":"%sの設計図を置いた。材料が揃えば運んで作り始める。","ghost_placed_shortage":"%sの設計図を置いた。材料が足りない分は、揃うまでそのまま待つ。","ghost_selected":"%sの設計図。Escを押すと取り消して、運んだ材料は全量戻る。","reason_entrance_blocked":"入口がふさがる。南側に立つ場所を空ける。","reason_indoors":"それは室内に置くものだ。","reason_occupied":"そこにはもう何かある。","reason_out_of_bounds":"そこは世界の外だ。","reason_reserved":"予約タイルと重なる。別の場所を選ぶ。","reason_resource":"素材のある場所には置けない。","reason_rock":"岩の上には置けない。","reason_water":"水の上には置けない。","repair_already_planned":"屋根修理はもう設計図がある。材料が揃うのを待とう。","repair_done":"猟師小屋の屋根を修理した。","repair_ghost_placed":"屋根修理の設計図を置いた。材料が揃えば修理を始める。"},"note":"工事の本格化（付録Q）の正本。材料数はrecipes.json／buildings_furniture.jsonを参照し、ここには再掲しない。設計図ゴーストは材料が足りなくても置けて待つ。取り消しは運搬済み材料を全量返却する。","spec_version":"1.19","work_tile_kinds":["campfire","stove","storage_box"]}
+{
+  "appendix": "Q",
+  "build_minutes": {
+    "furniture": 30,
+    "large_building": 240,
+    "small_building": 60
+  },
+  "carry_capacity": 5,
+  "carry_trip_minutes": 5,
+  "category_by_recipe": {
+    "bed": "furniture",
+    "campfire": "small_building",
+    "grass_bed": "furniture",
+    "roof_repair": "small_building",
+    "storage_box": "furniture",
+    "stove": "small_building"
+  },
+  "demolish_refund_percent": 50,
+  "messages": {
+    "construction_done": "%sができた。",
+    "demolish_confirm": "%sを撤去する？ 材料の半分（端数切り上げ）が戻る。もう一度「撤去」を押すと実行する。",
+    "demolish_occupied": "住んでいる家は撤去できない。先に別の空き家へ引っ越す指示が要る。",
+    "demolished": "%sを撤去した。材料の半分が戻った。",
+    "ghost_cancelled": "%sの設計図を取り消した。運んだ材料は全量戻った。",
+    "ghost_list_empty": "工事中の設計図はない。",
+    "ghost_placed": "%sの設計図を置いた。材料が揃えば運んで作り始める。",
+    "ghost_placed_shortage": "%sの設計図を置いた。材料が足りない分は、揃うまでそのまま待つ。",
+    "ghost_selected": "%sの設計図。Escを押すと取り消して、運んだ材料は全量戻る。",
+    "move_done": "%sを移した。",
+    "move_not_movable": "%sは運べない。撤去して作り直す形になる。",
+    "move_pick": "%sの移動先をクリックする。材料は要らない。",
+    "move_started": "%sを運んでいる。",
+    "object_selected": "%s。左の「工事」欄から移動・撤去できる。",
+    "object_selected_fixed": "%s。移動はできないが、撤去は左の「工事」欄からできる。",
+    "priority_set": "%sを先に作ることにした。",
+    "reason_entrance_blocked": "入口がふさがる。南側に立つ場所を空ける。",
+    "reason_indoors": "それは室内に置くものだ。",
+    "reason_occupied": "そこにはもう何かある。",
+    "reason_out_of_bounds": "そこは世界の外だ。",
+    "reason_reserved": "予約タイルと重なる。別の場所を選ぶ。",
+    "reason_resource": "素材のある場所には置けない。",
+    "reason_rock": "岩の上には置けない。",
+    "reason_water": "水の上には置けない。",
+    "repair_already_planned": "屋根修理はもう設計図がある。材料が揃うのを待とう。",
+    "repair_done": "猟師小屋の屋根を修理した。",
+    "repair_ghost_placed": "屋根修理の設計図を置いた。材料が揃えば修理を始める。"
+  },
+  "movable_kinds": [
+    "grass_bed",
+    "storage_box",
+    "bed"
+  ],
+  "move_minutes": 5,
+  "non_refund_kinds": [
+    "fence"
+  ],
+  "note": "工事の本格化（付録Q）の正本。材料数はrecipes.json／buildings_furniture.jsonを参照し、ここには再掲しない。設計図ゴーストは材料が足りなくても置けて待つ。取り消しは運搬済み材料を全量返却し、完成後の撤去は半分（端数切り上げ）返却、柵は返却なし。家具の移動は材料不要で運搬に5分かかる。",
+  "spec_version": "1.20",
+  "work_tile_kinds": [
+    "campfire",
+    "stove",
+    "storage_box"
+  ]
+}

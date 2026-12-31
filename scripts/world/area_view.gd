@@ -321,11 +321,13 @@ func _room_wall_blocks(building: Dictionary, cell: Vector2i) -> bool:
 		return false
 	return cell.x == anchor.x or cell.y == anchor.y or cell.x == anchor.x + size.x - 1 or cell.y == anchor.y + size.y - 1
 
-func _building_blocks(cell: Vector2i) -> bool:
+func _building_blocks(cell: Vector2i, ignore_object_id: String = "") -> bool:
 	for building in _buildings:
 		if _room_wall_blocks(building, cell):
 			return true
 	for object_data in _objects:
+		if str(object_data.get("id", "")) == ignore_object_id:
+			continue
 		var anchor_data: Array = object_data.get("anchor", [])
 		var size_data: Array = object_data.get("footprint", [])
 		if anchor_data.size() != 2 or size_data.size() != 2:
@@ -334,6 +336,25 @@ func _building_blocks(cell: Vector2i) -> bool:
 		var size := Vector2i(int(size_data[0]), int(size_data[1]))
 		if cell.x >= anchor.x and cell.y >= anchor.y and cell.x < anchor.x + size.x and cell.y < anchor.y + size.y:
 			return true
+	return false
+
+
+## Whether a cell lies inside one placed object's footprint; used
+## when moving that object so its own tiles do not block it (Q.6).
+func _cell_in_object(cell: Vector2i, object_id: String) -> bool:
+	if object_id.is_empty():
+		return false
+	for object_data in _objects:
+		if str(object_data.get("id", "")) != object_id:
+			continue
+		var anchor_data: Array = object_data.get("anchor", [])
+		var size_data: Array = object_data.get("footprint", [])
+		if anchor_data.size() != 2 or size_data.size() != 2:
+			return false
+		var anchor := Vector2i(int(anchor_data[0]), int(anchor_data[1]))
+		var size := Vector2i(int(size_data[0]), int(size_data[1]))
+		return cell.x >= anchor.x and cell.y >= anchor.y \
+			and cell.x < anchor.x + size.x and cell.y < anchor.y + size.y
 	return false
 
 func is_tile_walkable(cell: Vector2i) -> bool:
@@ -508,7 +529,7 @@ func repair_roof(building_id: String) -> bool:
 ## when it can. Reserved tiles of existing ghosts (footprint plus
 ## work tile) reject overlaps; `ignore_ghost_id` lets a finishing
 ## ghost complete on its own reserved tiles.
-func placement_reason(recipe: Dictionary, anchor: Vector2i, ignore_ghost_id: String = "") -> String:
+func placement_reason(recipe: Dictionary, anchor: Vector2i, ignore_ghost_id: String = "", ignore_object_id: String = "") -> String:
 	var size_data: Array = recipe.get("footprint", [])
 	if size_data.size() != 2:
 		return _construction.message("reason_occupied", "そこにはもう何かある。")
@@ -533,14 +554,14 @@ func placement_reason(recipe: Dictionary, anchor: Vector2i, ignore_ghost_id: Str
 				return _construction.message("reason_reserved", "予約タイルと重なる。別の場所を選ぶ。")
 			if _resource_cells.has(cell):
 				return _construction.message("reason_resource", "素材のある場所には置けない。")
-			if _building_blocks(cell):
+			if _building_blocks(cell, ignore_object_id):
 				return _construction.message("reason_occupied", "そこにはもう何かある。")
 			if bool(recipe.get("requires_indoors", false)) and not is_indoor(cell):
 				return _construction.message("reason_indoors", "それは室内に置くものだ。")
 	if work_tile.x >= 0:
 		if _reserved_by_ghost(work_tile, ignore_ghost_id):
 			return _construction.message("reason_reserved", "予約タイルと重なる。別の場所を選ぶ。")
-		if not is_tile_walkable(work_tile):
+		if not is_tile_walkable(work_tile) and not _cell_in_object(work_tile, ignore_object_id):
 			return _construction.message("reason_entrance_blocked", "入口がふさがる。南側に立つ場所を空ける。")
 	return ""
 
@@ -554,8 +575,8 @@ func _reserved_by_ghost(cell: Vector2i, ignore_ghost_id: String) -> bool:
 	return false
 
 
-func can_place_object(recipe: Dictionary, anchor: Vector2i, ignore_ghost_id: String = "") -> bool:
-	return placement_reason(recipe, anchor, ignore_ghost_id).is_empty()
+func can_place_object(recipe: Dictionary, anchor: Vector2i, ignore_ghost_id: String = "", ignore_object_id: String = "") -> bool:
+	return placement_reason(recipe, anchor, ignore_ghost_id, ignore_object_id).is_empty()
 
 
 func place_object(recipe: Dictionary, anchor: Vector2i, ignore_ghost_id: String = "") -> bool:
@@ -570,6 +591,7 @@ func place_object(recipe: Dictionary, anchor: Vector2i, ignore_ghost_id: String 
 	var object_data := {
 		"id": "placed_%d" % next_number,
 		"kind": str(recipe.get("object_kind", "")),
+		"recipe_id": str(recipe.get("id", "")),
 		"name": str(recipe.get("name", "")),
 		"anchor": [anchor.x, anchor.y],
 		"footprint": [int(size_data[0]), int(size_data[1])],
@@ -583,6 +605,51 @@ func place_object(recipe: Dictionary, anchor: Vector2i, ignore_ghost_id: String 
 			_astar.set_point_solid(Vector2i(x, y), true)
 	state_changed.emit()
 	return true
+
+
+## The finished object whose footprint covers a local position,
+## for click-to-select move/demolish (Q.6 step 2).
+func get_object_at(local_position: Vector2) -> Dictionary:
+	var cell := world_to_tile(local_position)
+	for object_data in _objects:
+		if _cell_in_object(cell, str(object_data.get("id", ""))):
+			return object_data
+	return {}
+
+
+## Remove a finished object (demolition, Q.4/E.5); tiles free at
+## once. Returns the removed data, or {} for unknown ids.
+func remove_object(object_id: String) -> Dictionary:
+	for index in range(_objects.size()):
+		if str(_objects[index].get("id", "")) != object_id:
+			continue
+		var removed: Dictionary = _objects[index]
+		_objects.remove_at(index)
+		var marker: Node2D = _markers.get(object_id)
+		if is_instance_valid(marker):
+			_markers.erase(object_id)
+			marker.get_parent().remove_child(marker)
+			marker.free()
+		_build_navigation()
+		state_changed.emit()
+		return removed
+	return {}
+
+
+## Move a finished piece of furniture (E.5); the caller validates
+## the destination first, ignoring the object's own tiles.
+func move_object(object_id: String, anchor: Vector2i) -> bool:
+	for object_data in _objects:
+		if str(object_data.get("id", "")) != object_id:
+			continue
+		object_data["anchor"] = [anchor.x, anchor.y]
+		var marker: Node2D = _markers.get(object_id)
+		if is_instance_valid(marker):
+			marker.position = Vector2(anchor) * tile_size
+		_build_navigation()
+		state_changed.emit()
+		return true
+	return false
 
 
 # --- Blueprint ghosts (appendix Q) ---

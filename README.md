@@ -28,7 +28,13 @@ minutes), and the object only functions once complete. Reserved tiles
 (footprint plus work tile) reject overlaps with a one-line reason, and
 cancelling a blueprint (click it, then Esc) refunds carried materials in
 full (`data/construction.json`, `scripts/construction/construction_system.gd`,
-`tests/test_construction_ghosts.gd`).
+`tests/test_construction_ghosts.gd`). The instruction panel's 工事 list shows
+blueprints in work order with their state; 先に作る marks one to build first
+(saved with the ghost), 取消 cancels it, and clicking a finished object offers
+移動 for furniture (grass bed / storage box / bed, carried over 5 game
+minutes, no materials) and 撤去 with a two-step confirmation refunding half
+the materials rounded up. The occupied hut cannot be demolished
+(`tests/test_construction_expansion.gd`).
 
 ## Specification data (spec v1.11)
 
@@ -68,7 +74,7 @@ important events with a small 保存中… indicator, and corrupt or
 newer-format slots are shown in the picker without being deleted, with
 前の保存に戻す restoring the `.bak` generation
 (`tests/test_world_save.gd`). The current specification is
-`docs/森のほとり、灯りの家_詳細仕様書_v1.19.md`.
+`docs/森のほとり、灯りの家_詳細仕様書_v1.20.md`.
 
 HUD panels （指示／時計／小窓／通知） toggle from the top row or keys
 1-4 / Tab, with a notification list (max 5 shown / 20 kept, same text

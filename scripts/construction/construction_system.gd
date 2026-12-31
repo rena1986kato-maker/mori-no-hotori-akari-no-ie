@@ -15,6 +15,10 @@ var build_minutes: Dictionary = {}
 var category_by_recipe: Dictionary = {}
 var work_tile_kinds: Array = []
 var messages: Dictionary = {}
+var demolish_refund_percent: int = 50
+var move_minutes: int = 5
+var movable_kinds: Array = []
+var non_refund_kinds: Array = []
 
 
 func load_config() -> bool:
@@ -32,6 +36,10 @@ func load_config() -> bool:
 	category_by_recipe = data.get("category_by_recipe", {})
 	work_tile_kinds = data.get("work_tile_kinds", [])
 	messages = data.get("messages", {})
+	demolish_refund_percent = int(data.get("demolish_refund_percent", demolish_refund_percent))
+	move_minutes = int(data.get("move_minutes", move_minutes))
+	movable_kinds = data.get("movable_kinds", [])
+	non_refund_kinds = data.get("non_refund_kinds", [])
 	return true
 
 
@@ -75,6 +83,7 @@ func make_ghost(recipe: Dictionary, anchor: Vector2i, footprint: Vector2i, seque
 		"progress_minutes": 0,
 		"build_minutes": build_minutes_for(recipe_id),
 		"carry_wait_minutes": 0,
+		"priority": false,
 	}
 
 
@@ -187,6 +196,55 @@ func cancel_refund(ghost: Dictionary, inventory: Dictionary) -> Dictionary:
 	return refunded
 
 
+## Work order (Q.2/Q.6 step 2): the one ghost marked "先に作る"
+## first, then placed order. Returns references, not copies, so
+## advancing the result advances the stored ghosts.
+static func ordered_ghosts(ghosts: Array) -> Array:
+	var result: Array = ghosts.duplicate()
+	result.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var a_priority := bool(a.get("priority", false))
+		var b_priority := bool(b.get("priority", false))
+		if a_priority != b_priority:
+			return a_priority
+		return int(a.get("sequence", 0)) < int(b.get("sequence", 0)))
+	return result
+
+
+## Mark one ghost to build first (Q.6 step 2); only one at a time,
+## marking another moves the mark. Returns false for unknown ids.
+static func set_priority(ghosts: Array, ghost_id: String) -> bool:
+	var found := false
+	for ghost in ghosts:
+		if str(ghost.get("id", "")) == ghost_id:
+			found = true
+	if not found:
+		return false
+	for ghost in ghosts:
+		ghost["priority"] = str(ghost.get("id", "")) == ghost_id
+	return true
+
+
+## Furniture that can be carried to a new spot (E.5/Q.6 step 2).
+## Campfires and stoves are fixed; demolish and rebuild instead.
+func is_movable(object_kind: String) -> bool:
+	return object_kind in movable_kinds
+
+
+## Demolishing a finished object refunds half its materials,
+## rounded up (E.5/Q.4); fences refund nothing.
+func demolish_refund(costs: Dictionary, inventory: Dictionary, object_kind: String) -> Dictionary:
+	var refunded: Dictionary = {}
+	if object_kind in non_refund_kinds:
+		return refunded
+	for item_id in costs:
+		var amount := int(ceil(float(int(costs[item_id])) * float(demolish_refund_percent) / 100.0))
+		if amount <= 0:
+			continue
+		inventory[item_id] = int(inventory.get(item_id, 0)) + amount
+		refunded[str(item_id)] = amount
+	return refunded
+
+
 ## Save form (Q.5): plain JSON-safe values, placed order kept.
 static func serialize_ghosts(ghosts: Array) -> Array:
 	var result: Array = []
@@ -216,6 +274,7 @@ static func deserialize_ghosts(entries: Variant) -> Array[Dictionary]:
 			ghost[key] = amounts
 		for key in ["sequence", "progress_minutes", "build_minutes", "carry_wait_minutes"]:
 			ghost[key] = int(ghost.get(key, 0))
+		ghost["priority"] = bool(ghost.get("priority", false))
 		result.append(ghost)
 	result.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return int(a.get("sequence", 0)) < int(b.get("sequence", 0)))

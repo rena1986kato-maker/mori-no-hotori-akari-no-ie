@@ -65,6 +65,13 @@ var _ghosts: Array[Dictionary] = []
 var _next_ghost_sequence: int = 1
 var _selected_ghost_id: String = ""
 var _selected_recipe_id: String = ""
+# Q.6 step 2: ghost list UI, selected finished object, furniture
+# move mode and the two-step demolish confirmation.
+var _ghost_list_box: VBoxContainer
+var _selected_object_id: String = ""
+var _move_object_id: String = ""
+var _demolish_confirm_id: String = ""
+var _pending_move: Dictionary = {}
 var _crafting = CraftingSystem.new()
 var _clock = WorldClockScript.new()
 var _needs = NeedSimulationScript.new()
@@ -324,7 +331,7 @@ func _build_hud() -> void:
 	_harvest_order_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	order_scroll.add_child(_harvest_order_list)
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(360, 235)
+	scroll.custom_minimum_size = Vector2(360, 150)
 	stack.add_child(scroll)
 	var recipe_list := VBoxContainer.new()
 	recipe_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -337,6 +344,17 @@ func _build_hud() -> void:
 		_style_button(button)
 		button.pressed.connect(_on_recipe_pressed.bind(str(recipe.get("id", ""))))
 		recipe_list.add_child(button)
+	var ghost_title := Label.new()
+	ghost_title.text = "工事（設計図・完成物の移動と撤去）"
+	_style_label(ghost_title, 13, Color("f5d9a0"))
+	stack.add_child(ghost_title)
+	var ghost_scroll := ScrollContainer.new()
+	ghost_scroll.custom_minimum_size = Vector2(350, 95)
+	stack.add_child(ghost_scroll)
+	_ghost_list_box = VBoxContainer.new()
+	_ghost_list_box.name = "GhostList"
+	_ghost_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ghost_scroll.add_child(_ghost_list_box)
 	var clock_panel := PanelContainer.new()
 	clock_panel.name = "ClockPanel"
 	clock_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
@@ -408,6 +426,7 @@ func _build_hud() -> void:
 	_mini_area.sync_state_from(area_view)
 	_update_mini_title()
 	_refresh_harvest_order_list()
+	_refresh_ghost_list()
 
 # --- HUD visibility and notifications (appendix N) ---
 
@@ -1006,6 +1025,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			_cancel_range_drag()
 			_status_label.text = "範囲指定を取り消した。"
 			return
+		if not _move_object_id.is_empty():
+			_move_object_id = ""
+			area_view.hide_placement_preview()
+			_status_label.text = "移動を取り消した。"
+			return
 		if _selected_recipe_id.is_empty() and not _selected_ghost_id.is_empty():
 			cancel_ghost(_selected_ghost_id)
 			return
@@ -1021,6 +1045,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		_status_label.text = "範囲指定を取り消した。"
 		return
 	if event is InputEventMouseMotion:
+		if not _move_object_id.is_empty():
+			_update_move_preview(area_view.get_global_mouse_position())
+			return
 		if not _selected_recipe_id.is_empty():
 			_update_placement_preview(area_view.get_global_mouse_position())
 			return
@@ -1032,6 +1059,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	var local_click: Vector2 = area_view.to_local(area_view.get_global_mouse_position())
 	if event.pressed:
+		if not _move_object_id.is_empty():
+			_handle_move_click(local_click)
+			return
 		if not _selected_recipe_id.is_empty():
 			_handle_recipe_click(local_click)
 			return
@@ -1059,6 +1089,27 @@ func _unhandled_input(event: InputEvent) -> void:
 		_selected_ghost_id = str(clicked_ghost.get("id", ""))
 		_status_label.text = _construction.message("ghost_selected",
 			"%sの設計図。Escを押すと取り消して、運んだ材料は全量戻る。") % clicked_ghost.get("name", "建物")
+		_selected_object_id = ""
+		_demolish_confirm_id = ""
+		_refresh_ghost_list()
+		return
+	var clicked_object: Dictionary = area_view.get_object_at(local_click)
+	if not clicked_object.is_empty():
+		_selected_object_id = str(clicked_object.get("id", ""))
+		_selected_ghost_id = ""
+		_demolish_confirm_id = ""
+		var movable := _construction.is_movable(str(clicked_object.get("kind", "")))
+		_status_label.text = _construction.message(
+			"object_selected" if movable else "object_selected_fixed",
+			"%s。左の「工事」欄から移動・撤去できる。") % clicked_object.get("name", "家具")
+		_refresh_ghost_list()
+		return
+	var clicked_building: Dictionary = area_view.get_building_at(local_click)
+	if not clicked_building.is_empty() and bool(clicked_building.get("is_room", false)) \
+			and not area_view.is_tile_walkable(area_view.world_to_tile(local_click)):
+		# Occupied house: never demolishable (E.5).
+		_status_label.text = _construction.message("demolish_occupied",
+			"住んでいる家は撤去できない。先に別の空き家へ引っ越す指示が要る。")
 		return
 	var resource: Dictionary = area_view.get_resource_at(local_click)
 	if not resource.is_empty():
@@ -1252,6 +1303,7 @@ func _place_ghost(recipe_id: String, anchor: Vector2i, footprint: Vector2i = Vec
 		_status_label.text = _construction.message("ghost_placed_shortage",
 			"%sの設計図を置いた。材料が足りない分は、揃うまでそのまま待つ。") % ghost.get("name", "建物")
 		_notify_ghost_shortage(ghost, missing)
+	_refresh_ghost_list()
 	return ghost
 
 
@@ -1308,17 +1360,255 @@ func cancel_ghost(ghost_id: String) -> bool:
 		_refresh_inventory()
 		_status_label.text = _construction.message("ghost_cancelled",
 			"%sの設計図を取り消した。運んだ材料は全量戻った。") % ghost.get("name", "建物")
+		_refresh_ghost_list()
 		return true
 	return false
+
+
+## Mark one ghost to build first (Q.2/Q.6 step 2); the mark is
+## saved with the ghost and moves when another ghost is marked.
+func prioritize_ghost(ghost_id: String) -> bool:
+	if not ConstructionSystemScript.set_priority(_ghosts, ghost_id):
+		return false
+	_selected_ghost_id = ghost_id
+	for ghost in _ghosts:
+		if str(ghost.get("id", "")) == ghost_id:
+			_status_label.text = _construction.message("priority_set",
+				"%sを先に作ることにした。") % ghost.get("name", "建物")
+	_refresh_ghost_list()
+	return true
+
+
+## One-line state for the ghost list (Q.6 step 2).
+func _ghost_state_text(ghost: Dictionary) -> String:
+	var prefix := "★" if bool(ghost.get("priority", false)) else "　"
+	var state := ""
+	if ConstructionSystemScript.is_fully_delivered(ghost):
+		var percent := int(100.0 * float(int(ghost.get("progress_minutes", 0)))
+			/ float(maxi(int(ghost.get("build_minutes", 30)), 1)))
+		state = "工事中 %d%%" % mini(percent, 100)
+	elif not _ghost_missing_materials(ghost).is_empty():
+		state = "材料待ち"
+	else:
+		state = "運搬中"
+	return "%s%s（%s）" % [prefix, ghost.get("name", "建物"), state]
+
+
+## Ghost list rows in work order, for tests and the HUD (Q.6).
+func get_ghost_list_rows() -> Array[String]:
+	var rows: Array[String] = []
+	for ghost in ConstructionSystemScript.ordered_ghosts(_ghosts):
+		rows.append(_ghost_state_text(ghost))
+	return rows
+
+
+## Rebuild the construction panel: ghosts in work order with
+## 先に作る/取消, plus 移動/撤去 for the selected finished object.
+func _refresh_ghost_list() -> void:
+	if not is_instance_valid(_ghost_list_box):
+		return
+	for child in _ghost_list_box.get_children():
+		_ghost_list_box.remove_child(child)
+		child.queue_free()
+	if _ghosts.is_empty() and _selected_object_id.is_empty():
+		var empty_label := Label.new()
+		empty_label.text = _construction.message("ghost_list_empty", "工事中の設計図はない。")
+		_style_label(empty_label, 13, Color("b8a888"))
+		_ghost_list_box.add_child(empty_label)
+	for ghost in ConstructionSystemScript.ordered_ghosts(_ghosts):
+		var row := HBoxContainer.new()
+		row.name = "GhostRow_%s" % str(ghost.get("id", ""))
+		var label := Label.new()
+		label.text = _ghost_state_text(ghost)
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_style_label(label, 13)
+		row.add_child(label)
+		var priority_button := Button.new()
+		priority_button.text = "先に作る"
+		priority_button.disabled = bool(ghost.get("priority", false))
+		priority_button.pressed.connect(prioritize_ghost.bind(str(ghost.get("id", ""))))
+		_style_button(priority_button)
+		row.add_child(priority_button)
+		var cancel_button := Button.new()
+		cancel_button.text = "取消"
+		cancel_button.pressed.connect(cancel_ghost.bind(str(ghost.get("id", ""))))
+		_style_button(cancel_button)
+		row.add_child(cancel_button)
+		_ghost_list_box.add_child(row)
+	if not _selected_object_id.is_empty():
+		var object_data := _find_object(_selected_object_id)
+		if object_data.is_empty():
+			_selected_object_id = ""
+			return
+		var object_row := HBoxContainer.new()
+		object_row.name = "ObjectRow_%s" % _selected_object_id
+		var object_label := Label.new()
+		object_label.text = str(object_data.get("name", "家具"))
+		object_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_style_label(object_label, 13)
+		object_row.add_child(object_label)
+		if _construction.is_movable(str(object_data.get("kind", ""))):
+			var move_button := Button.new()
+			move_button.text = "移動"
+			move_button.pressed.connect(begin_move_object.bind(_selected_object_id))
+			_style_button(move_button)
+			object_row.add_child(move_button)
+		var demolish_button := Button.new()
+		demolish_button.text = "撤去する" if _demolish_confirm_id == _selected_object_id else "撤去"
+		demolish_button.pressed.connect(request_demolish_object.bind(_selected_object_id))
+		_style_button(demolish_button)
+		object_row.add_child(demolish_button)
+		_ghost_list_box.add_child(object_row)
+
+
+func _find_object(object_id: String) -> Dictionary:
+	for object_data in area_view.get_object_snapshot():
+		if str(object_data.get("id", "")) == object_id:
+			return object_data
+	return {}
+
+
+## Recipe behind a finished object; older saves lack recipe_id,
+## so fall back to the kind (ids match for current recipes).
+func _object_recipe(object_data: Dictionary) -> Dictionary:
+	var recipe_id := str(object_data.get("recipe_id", ""))
+	if recipe_id.is_empty():
+		recipe_id = str(object_data.get("kind", ""))
+	return _crafting.get_recipe(recipe_id)
+
+
+## Two-step demolition (Q.4/E.5): first press explains the half
+## refund, second press executes. Occupied houses never reach
+## here; they are buildings, not placed objects.
+func request_demolish_object(object_id: String) -> bool:
+	var object_data := _find_object(object_id)
+	if object_data.is_empty():
+		return false
+	if _demolish_confirm_id != object_id:
+		_demolish_confirm_id = object_id
+		_status_label.text = _construction.message("demolish_confirm",
+			"%sを撤去する？ 材料の半分（端数切り上げ）が戻る。もう一度「撤去」を押すと実行する。") % object_data.get("name", "家具")
+		_refresh_ghost_list()
+		return false
+	return demolish_object(object_id)
+
+
+## Demolish now: half the materials back (rounded up), tiles
+## freed at once (Q.4/E.5).
+func demolish_object(object_id: String) -> bool:
+	var object_data := _find_object(object_id)
+	if object_data.is_empty():
+		return false
+	var recipe := _object_recipe(object_data)
+	var removed: Dictionary = area_view.remove_object(object_id)
+	if removed.is_empty():
+		return false
+	_construction.demolish_refund(recipe.get("costs", {}), _inventory,
+		str(object_data.get("kind", "")))
+	if _selected_object_id == object_id:
+		_selected_object_id = ""
+	if _move_object_id == object_id:
+		_move_object_id = ""
+		area_view.hide_placement_preview()
+	if str(_pending_move.get("object_id", "")) == object_id:
+		_pending_move = {}
+	_demolish_confirm_id = ""
+	if is_instance_valid(_mini_area):
+		_mini_area.sync_state_from(area_view)
+	_refresh_inventory()
+	_status_label.text = _construction.message("demolished",
+		"%sを撤去した。材料の半分が戻った。") % object_data.get("name", "家具")
+	_refresh_ghost_list()
+	return true
+
+
+## Start choosing a destination for a piece of furniture (E.5).
+func begin_move_object(object_id: String) -> bool:
+	var object_data := _find_object(object_id)
+	if object_data.is_empty():
+		return false
+	if not _construction.is_movable(str(object_data.get("kind", ""))):
+		_status_label.text = _construction.message("move_not_movable",
+			"%sは運べない。撤去して作り直す形になる。") % object_data.get("name", "家具")
+		return false
+	_move_object_id = object_id
+	_selected_object_id = object_id
+	_demolish_confirm_id = ""
+	_status_label.text = _construction.message("move_pick",
+		"%sの移動先をクリックする。材料は要らない。") % object_data.get("name", "家具")
+	_refresh_ghost_list()
+	return true
+
+
+func _update_move_preview(global_position: Vector2) -> void:
+	var object_data := _find_object(_move_object_id)
+	if object_data.is_empty():
+		return
+	var recipe := _object_recipe(object_data)
+	if recipe.is_empty():
+		return
+	var local_position: Vector2 = area_view.to_local(global_position)
+	area_view.show_placement_preview(area_view.world_to_tile(local_position), recipe)
+
+
+## Confirm a move destination; carrying takes move_minutes game
+## minutes and the piece stays put until it arrives (E.5).
+func _handle_move_click(local_click: Vector2) -> void:
+	var object_id := _move_object_id
+	var object_data := _find_object(object_id)
+	if object_data.is_empty():
+		_move_object_id = ""
+		area_view.hide_placement_preview()
+		return
+	var recipe := _object_recipe(object_data)
+	var anchor: Vector2i = area_view.world_to_tile(local_click)
+	var reason: String = area_view.placement_reason(recipe, anchor, "", object_id)
+	if not reason.is_empty():
+		_status_label.text = reason
+		return
+	_move_object_id = ""
+	area_view.hide_placement_preview()
+	_pending_move = {
+		"object_id": object_id,
+		"anchor": [anchor.x, anchor.y],
+		"minutes_left": _construction.move_minutes,
+	}
+	_status_label.text = _construction.message("move_started",
+		"%sを運んでいる。") % object_data.get("name", "家具")
+
+
+func _advance_pending_move(minutes: int) -> void:
+	if _pending_move.is_empty():
+		return
+	var left := int(_pending_move.get("minutes_left", 0)) - minutes
+	if left > 0:
+		_pending_move["minutes_left"] = left
+		return
+	var object_id := str(_pending_move.get("object_id", ""))
+	var anchor_data: Array = _pending_move.get("anchor", [0, 0])
+	var anchor := Vector2i(int(anchor_data[0]), int(anchor_data[1]))
+	var object_data := _find_object(object_id)
+	_pending_move = {}
+	if object_data.is_empty():
+		return
+	if area_view.move_object(object_id, anchor):
+		if is_instance_valid(_mini_area):
+			_mini_area.sync_state_from(area_view)
+		_status_label.text = _construction.message("move_done",
+			"%sを移した。") % object_data.get("name", "家具")
+		_refresh_ghost_list()
 
 
 ## Advance construction by game minutes (Q.2/Q.3). Ghosts are worked
 ## in placed order; one waiting for materials does not stop the
 ## others. Completion is the first moment the object functions.
 func advance_construction(minutes: int) -> void:
-	if minutes <= 0 or _ghosts.is_empty():
+	if minutes <= 0:
 		return
-	for ghost in _ghosts.duplicate():
+	_advance_pending_move(minutes)
+	if _ghosts.is_empty():
+		return
+	for ghost in ConstructionSystemScript.ordered_ghosts(_ghosts):
 		var state: String = _construction.advance(ghost, minutes, _inventory)
 		if state == "waiting_materials":
 			continue
@@ -1326,6 +1616,7 @@ func advance_construction(minutes: int) -> void:
 		area_view.refresh_ghosts()
 		if state == "complete":
 			_finish_ghost(ghost)
+		_refresh_ghost_list()
 		return
 
 
@@ -1359,6 +1650,7 @@ func _finish_ghost(ghost: Dictionary) -> void:
 		_mini_area.sync_state_from(area_view)
 	_refresh_inventory()
 	_refresh_goal_card(_game_started)
+	_refresh_ghost_list()
 
 
 ## Walk the resident toward the first workable ghost so carrying and
@@ -1368,7 +1660,7 @@ func _send_settler_to_construction() -> void:
 	if _ghosts.is_empty() or settler.is_moving or _needs.sleeping:
 		return
 	var start: Vector2i = area_view.world_to_tile(area_view.to_local(settler.global_position))
-	for ghost in _ghosts:
+	for ghost in ConstructionSystemScript.ordered_ghosts(_ghosts):
 		if _ghost_missing_materials(ghost).size() > 0 \
 				and ConstructionSystemScript.remaining_materials(ghost).size() > 0 \
 				and not _construction.is_fully_delivered(ghost):
@@ -1995,9 +2287,14 @@ func apply_world(world: Dictionary) -> void:
 	_ghosts = ConstructionSystemScript.deserialize_ghosts(construction.get("ghosts", []))
 	_next_ghost_sequence = int(construction.get("next_ghost_sequence", _ghosts.size() + 1))
 	_selected_ghost_id = ""
+	_selected_object_id = ""
+	_move_object_id = ""
+	_demolish_confirm_id = ""
+	_pending_move = {}
 	area_view.set_ghosts(_ghosts)
 	if is_instance_valid(_mini_area):
 		_mini_area.sync_state_from(area_view)
+	_refresh_ghost_list()
 	var orders: Dictionary = world.get("work_orders", {}) \
 		if world.get("work_orders") is Dictionary else {}
 	_harvest_orders.clear()

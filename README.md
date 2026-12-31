@@ -122,3 +122,15 @@ of 3 and planks only for a waiting ghost's deficit (reserved materials
 are never used; the global on/off switch is a global setting), no new
 non-urgent work starts after 18:00, and the current life action is
 saved and resumed on load.
+
+Autonomy expansion (spec v1.23 appendix R.5 step 2,
+`tests/test_autonomy_expansion.gd`): idle time becomes leisure chosen
+from the furniture present (gather at the campfire, nap on a bed when
+tired, boil water at the stove, tidy the storage box, or a walk),
+30-60 game minutes each after walking there, with speech bubbles at
+most once a minute; the instruction panel gains reserve (locked
+material) settings for wood / branch / grass (0-99, saved per slot,
+never used by auto-craft) and a per-resident auto-craft switch beside
+the global one. Conversation bubbles (within 3 tiles, at most once
+per 120 game minutes) are implemented and will show once a second
+resident arrives in stage 3.

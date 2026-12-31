@@ -87,3 +87,82 @@ func plan_auto_craft(inventory: Dictionary, remaining_list: Array,
 
 func craft_minutes() -> int:
 	return int(auto_craft.get("craft_minutes", 30))
+
+
+## --- R.5 step 2: leisure, reserve, conversation (pure logic) ---
+
+func leisure_activities() -> Array:
+	return config.get("leisure", {}).get("activities", [])
+
+
+## Activities possible with the furniture present (R.3). An activity
+## with no place_kinds (a walk) is always possible; a nap only when
+## energy is below its ceiling, so a rested resident does other things.
+func available_leisure(present_kinds: Array, energy: float = 100.0) -> Array:
+	var result: Array = []
+	for activity in leisure_activities():
+		if not activity is Dictionary:
+			continue
+		if activity.has("max_energy") and energy >= float(activity["max_energy"]):
+			continue
+		var kinds: Array = activity.get("place_kinds", [])
+		if kinds.is_empty():
+			result.append(activity)
+			continue
+		for kind in kinds:
+			if present_kinds.has(str(kind)):
+				result.append(activity)
+				break
+	return result
+
+
+## Rotate through the available activities so idle time varies
+## instead of repeating one action; deterministic for tests.
+func choose_leisure(present_kinds: Array, rotation: int, energy: float = 100.0) -> Dictionary:
+	var options := available_leisure(present_kinds, energy)
+	if options.is_empty():
+		return {}
+	return options[abs(rotation) % options.size()]
+
+
+## One leisure session lasts 30-60 game minutes (R.3); the exact
+## length rotates inside the activity's range.
+func leisure_minutes(activity: Dictionary, rotation: int) -> int:
+	var span: Array = activity.get("minutes", [30, 60])
+	var low := int(span[0]) if span.size() > 0 else 30
+	var high := int(span[1]) if span.size() > 1 else low
+	if high <= low:
+		return low
+	return low + (abs(rotation) * 15) % (high - low + 1)
+
+
+func leisure_bubble_interval_seconds() -> float:
+	return float(config.get("leisure", {}).get("bubble_min_interval_seconds", 60))
+
+
+func reserve_items() -> Array:
+	return config.get("reserve", {}).get("items", [])
+
+
+func clamp_reserve(amount: int) -> int:
+	return clampi(amount, 0, int(config.get("reserve", {}).get("max", 99)))
+
+
+## Conversation bubbles (3.4/R.3): only when another resident is
+## within the radius, and at most once per cooldown per pair.
+func can_converse(distance_tiles: float, last_absolute_minute: int,
+		now_absolute_minute: int) -> bool:
+	var conv: Dictionary = config.get("conversation", {})
+	if distance_tiles > float(conv.get("radius_tiles", 3)):
+		return false
+	if last_absolute_minute < 0:
+		return true
+	return now_absolute_minute - last_absolute_minute \
+		>= int(conv.get("cooldown_minutes", 120))
+
+
+func conversation_line(rotation: int, partner_name: String) -> String:
+	var lines: Array = config.get("conversation", {}).get("lines", [])
+	if lines.is_empty():
+		return ""
+	return str(lines[abs(rotation) % lines.size()]).replace("{name}", partner_name)

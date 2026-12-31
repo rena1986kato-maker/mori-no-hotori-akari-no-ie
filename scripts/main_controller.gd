@@ -87,6 +87,15 @@ var _life_action: Dictionary = {}
 var _auto_craft_job: Dictionary = {}
 var _auto_craft_enabled: bool = true
 var _auto_craft_toggle: CheckBox
+# R.5 step 2: leisure action (priority 9), per-resident auto-craft
+# switch, reserve (locked material) UI and conversation cooldown.
+var _leisure_action: Dictionary = {}
+var _leisure_rotation: int = 0
+var _last_leisure_bubble_msec: int = -1000000
+var _resident_auto_craft: Dictionary = {"gard": true}
+var _resident_auto_craft_toggle: CheckBox
+var _reserve_spinboxes: Dictionary = {}
+var _conversation_last_minute: int = -1
 var _saves = SaveSystemScript.new()
 var _title_layer: CanvasLayer
 var _title_screen: Control
@@ -154,8 +163,13 @@ func _load_simulation_config() -> void:
 		return
 	_clock.configure(data.get("clock", {}))
 	_autonomy.load_config()
-	_auto_craft_enabled = bool(_saves.load_settings().get("auto_craft_enabled",
+	var saved_settings: Dictionary = _saves.load_settings()
+	_auto_craft_enabled = bool(saved_settings.get("auto_craft_enabled",
 		_autonomy.auto_craft.get("enabled_default", true)))
+	var saved_by_resident = saved_settings.get("auto_craft_enabled_by_resident", {})
+	if saved_by_resident is Dictionary:
+		for resident_id in saved_by_resident:
+			_resident_auto_craft[str(resident_id)] = bool(saved_by_resident[resident_id])
 	var needs_config: Dictionary = (data.get("needs", {}) as Dictionary).duplicate(true)
 	# Appendix R is canonical for meal windows and the wake level.
 	if not _autonomy.life.is_empty():
@@ -379,6 +393,38 @@ func _build_hud() -> void:
 	_auto_craft_toggle.button_pressed = _auto_craft_enabled
 	_auto_craft_toggle.toggled.connect(set_auto_craft_enabled)
 	stack.add_child(_auto_craft_toggle)
+	_resident_auto_craft_toggle = CheckBox.new()
+	_resident_auto_craft_toggle.name = "GardAutoCraftToggle"
+	_resident_auto_craft_toggle.text = "ガルド：自動作成をする"
+	_resident_auto_craft_toggle.tooltip_text = "住人ごとの自動作成ON/OFF（全体がOFFのときは誰も作らない）"
+	_resident_auto_craft_toggle.button_pressed = bool(_resident_auto_craft.get("gard", true))
+	_resident_auto_craft_toggle.toggled.connect(
+		func(enabled: bool) -> void: set_resident_auto_craft_enabled("gard", enabled))
+	stack.add_child(_resident_auto_craft_toggle)
+	var reserve_title := Label.new()
+	reserve_title.text = "取り置き（自動作成に使わない材料）"
+	_style_label(reserve_title, 13, Color("f5d9a0"))
+	stack.add_child(reserve_title)
+	var reserve_names: Dictionary = _autonomy.config.get("reserve", {}).get("item_names", {})
+	for item_id in _autonomy.reserve_items():
+		var row := HBoxContainer.new()
+		var item_label := Label.new()
+		item_label.text = str(reserve_names.get(str(item_id), str(item_id)))
+		item_label.custom_minimum_size.x = 60
+		_style_label(item_label)
+		row.add_child(item_label)
+		var spin := SpinBox.new()
+		spin.name = "Reserve_" + str(item_id)
+		spin.min_value = 0
+		spin.max_value = int(_autonomy.config.get("reserve", {}).get("max", 99))
+		spin.step = 1
+		spin.value = int(_world_extras.get("reserve_settings", {}).get(str(item_id), 0))
+		spin.custom_minimum_size.x = 90
+		spin.value_changed.connect(
+			func(value: float) -> void: set_reserve(str(item_id), int(value)))
+		row.add_child(spin)
+		_reserve_spinboxes[str(item_id)] = spin
+		stack.add_child(row)
 	var clock_panel := PanelContainer.new()
 	clock_panel.name = "ClockPanel"
 	clock_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
@@ -780,6 +826,7 @@ func _process(delta: float) -> void:
 			advance_construction(advanced_minutes)
 			_send_settler_to_construction()
 			_advance_auto_craft(advanced_minutes)
+			_advance_or_start_leisure(advanced_minutes)
 	_update_camera_targets()
 	_update_daylight()
 	_ui_refresh_remaining -= delta
@@ -912,6 +959,7 @@ func _begin_life_action(kind: String) -> void:
 	# Interrupting work keeps its progress (orders stay queued,
 	# ghost progress is stored on the ghost); auto-craft restarts.
 	_auto_craft_job = {}
+	_leisure_action = {}
 	settler.stop_moving()
 	var bubble_key: String = str({"sleep": "go_sleep", "eat": "go_eat", "warm": "go_warm"}.get(kind, ""))
 	if cell == _settler_cell():
@@ -987,7 +1035,8 @@ func _advance_life_action() -> void:
 ## target; planks only for a waiting ghost's deficit. Materials are
 ## taken on completion, so an interruption loses nothing.
 func _advance_auto_craft(minutes: int) -> void:
-	if minutes <= 0 or not _auto_craft_enabled:
+	if minutes <= 0 or not _auto_craft_enabled \
+			or not bool(_resident_auto_craft.get("gard", true)):
 		return
 	if _auto_craft_job.is_empty():
 		if _autonomy.evening_blocks_new_work(_clock.minute_of_day):
@@ -1005,7 +1054,7 @@ func _advance_auto_craft(minutes: int) -> void:
 			remaining_list.append(ConstructionSystemScript.remaining_materials(ghost))
 		var reserve: Dictionary = _world_extras.get("reserve_settings", {})
 		var plan: Dictionary = _autonomy.plan_auto_craft(_inventory, remaining_list,
-			reserve, _auto_craft_enabled)
+			reserve, _auto_craft_enabled and bool(_resident_auto_craft.get("gard", true)))
 		if plan.is_empty():
 			return
 		_auto_craft_job = {"item_id": str(plan["item_id"]),
@@ -1040,6 +1089,175 @@ func get_life_action_snapshot() -> Dictionary:
 	return _life_action.duplicate(true)
 
 
+## --- R.5 step 2: leisure, reserve UI, per-resident switch, chat ---
+
+func set_resident_auto_craft_enabled(resident_id: String, enabled: bool) -> void:
+	_resident_auto_craft[resident_id] = enabled
+	if not enabled and resident_id == "gard":
+		_auto_craft_job = {}
+	var settings: Dictionary = _saves.load_settings()
+	settings["auto_craft_enabled_by_resident"] = _resident_auto_craft.duplicate(true)
+	_saves.save_settings(settings)
+	if resident_id == "gard" and is_instance_valid(_resident_auto_craft_toggle):
+		_resident_auto_craft_toggle.set_pressed_no_signal(enabled)
+
+
+func get_reserve_settings() -> Dictionary:
+	return (_world_extras.get("reserve_settings", {}) as Dictionary).duplicate(true)
+
+
+## Reserve (lock) materials auto-craft must not touch (R.2). Stored
+## in the world state, so each save slot keeps its own reserve.
+func set_reserve(item_id: String, amount: int) -> void:
+	var reserve: Dictionary = _world_extras.get("reserve_settings", {})
+	var clamped := _autonomy.clamp_reserve(amount)
+	if clamped > 0:
+		reserve[item_id] = clamped
+	else:
+		reserve.erase(item_id)
+	_world_extras["reserve_settings"] = reserve
+	_sync_reserve_ui()
+
+
+func _sync_reserve_ui() -> void:
+	var reserve: Dictionary = _world_extras.get("reserve_settings", {})
+	for item_id in _reserve_spinboxes:
+		var spin: SpinBox = _reserve_spinboxes[item_id]
+		if is_instance_valid(spin):
+			spin.set_value_no_signal(int(reserve.get(str(item_id), 0)))
+
+
+func get_leisure_snapshot() -> Dictionary:
+	return _leisure_action.duplicate(true)
+
+
+func _present_object_kinds() -> Array:
+	var kinds: Array = []
+	for object_data in area_view.get_object_snapshot():
+		var kind := str(object_data.get("kind", ""))
+		if not kinds.has(kind):
+			kinds.append(kind)
+	return kinds
+
+
+## Leisure (R.3, priority 9): only with truly free hands - no life
+## action, no orders, no construction/auto-craft claiming the
+## resident. Evening leisure is the point of the 18:00 rule.
+func _leisure_idle() -> bool:
+	return _life_action.is_empty() and not _needs.sleeping \
+		and _harvest_orders.is_empty() and _pending_resource_id.is_empty() \
+		and _pending_placement_recipe_id.is_empty() and _auto_craft_job.is_empty()
+
+
+func _advance_or_start_leisure(minutes: int) -> void:
+	if minutes <= 0:
+		return
+	if not _leisure_idle():
+		_leisure_action = {}
+		return
+	if _leisure_action.is_empty():
+		# Auto-craft (priority 7) claims free hands before leisure,
+		# except in the evening when no new work starts.
+		if not _autonomy.evening_blocks_new_work(_clock.minute_of_day) \
+				and _auto_craft_enabled \
+				and bool(_resident_auto_craft.get("gard", true)):
+			var remaining_list: Array = []
+			for ghost in _ghosts:
+				remaining_list.append(ConstructionSystemScript.remaining_materials(ghost))
+			if not _autonomy.plan_auto_craft(_inventory, remaining_list,
+					get_reserve_settings(), true).is_empty():
+				return
+		_start_leisure()
+		return
+	_advance_leisure(minutes)
+
+
+func _start_leisure() -> void:
+	var activity := _autonomy.choose_leisure(
+		_present_object_kinds(), _leisure_rotation, _needs.energy)
+	if activity.is_empty():
+		return
+	var kinds: Array = activity.get("place_kinds", [])
+	var cell := _settler_cell()
+	var place_kind := ""
+	if not kinds.is_empty():
+		cell = _cell_beside_kinds(kinds, cell)
+		if cell.x < 0:
+			return
+		for kind in kinds:
+			if _present_object_kinds().has(str(kind)):
+				place_kind = str(kind)
+				break
+	else:
+		# A walk: a nearby walkable cell, rotating direction.
+		var offsets := [Vector2i(3, 0), Vector2i(0, 3), Vector2i(-3, 0), Vector2i(0, -3),
+			Vector2i(2, 2), Vector2i(-2, 2), Vector2i(2, -2), Vector2i(-2, -2)]
+		for i in offsets.size():
+			var candidate: Vector2i = _settler_cell() + offsets[(_leisure_rotation + i) % offsets.size()]
+			if area_view.is_tile_walkable(candidate) \
+					and not area_view.find_path(_settler_cell(), candidate).is_empty():
+				cell = candidate
+				break
+	_leisure_action = {
+		"id": str(activity.get("id", "walk")),
+		"label": str(activity.get("label", "休憩中")),
+		"bubble": str(activity.get("bubble", "")),
+		"phase": "moving",
+		"target": [cell.x, cell.y],
+		"place_kind": place_kind,
+		"remaining_minutes": _autonomy.leisure_minutes(activity, _leisure_rotation),
+	}
+	if cell == _settler_cell():
+		_arrive_leisure()
+	else:
+		var path: Array[Vector2i] = area_view.find_path(_settler_cell(), cell)
+		if path.is_empty():
+			_leisure_action = {}
+			_leisure_rotation += 1
+		else:
+			settler.follow_path(path, area_view.tile_size)
+
+
+func _arrive_leisure() -> void:
+	_leisure_action["phase"] = "doing"
+	var now_msec := Time.get_ticks_msec()
+	if now_msec - _last_leisure_bubble_msec \
+			>= int(_autonomy.leisure_bubble_interval_seconds() * 1000.0):
+		_last_leisure_bubble_msec = now_msec
+		var bubble := str(_leisure_action.get("bubble", ""))
+		if not bubble.is_empty():
+			settler.show_bubble(bubble)
+
+
+func _advance_leisure(minutes: int) -> void:
+	if str(_leisure_action.get("phase", "")) == "moving":
+		if not settler.is_moving:
+			_arrive_leisure()
+		return
+	# A nap recovers like sleep, scaled by the bed (R.3).
+	if str(_leisure_action.get("id", "")) == "nap":
+		var quality := _autonomy.sleep_quality(str(_leisure_action.get("place_kind", "grass_bed")))
+		_needs.energy = minf(100.0, _needs.energy + 15.0 * quality * float(minutes) / 60.0)
+	_leisure_action["remaining_minutes"] = \
+		int(_leisure_action.get("remaining_minutes", 0)) - minutes
+	if int(_leisure_action["remaining_minutes"]) <= 0:
+		_leisure_action = {}
+		_leisure_rotation += 1
+
+
+## Conversation bubble when another resident is near (3.4). The
+## second resident arrives in stage 3; this hook is what that
+## system calls, with the radius/cooldown from data/autonomy.json.
+func try_conversation(partner_name: String, partner_cell: Vector2i) -> bool:
+	var distance := float(_settler_cell().distance_to(partner_cell))
+	var now_absolute: int = int(_clock.total_day_index) * 1440 + int(_clock.minute_of_day)
+	if not _autonomy.can_converse(distance, _conversation_last_minute, now_absolute):
+		return false
+	_conversation_last_minute = now_absolute
+	settler.show_bubble(_autonomy.conversation_line(_leisure_rotation, partner_name))
+	return true
+
+
 func _update_clock_display() -> void:
 	_clock_label.text = "%s　%s\n%s　｜　表示: %s" % [
 		_clock.date_text(),
@@ -1054,7 +1272,8 @@ func _update_needs_display() -> void:
 	var action_text: String = "睡眠中" if _needs.sleeping else (
 		life_text if not _life_action.is_empty() and str(_life_action.get("phase", "")) == "moving"
 		else ("暖まっている" if str(_life_action.get("kind", "")) == "warm"
-		else ("移動・作業中" if settler.is_moving else "休憩中")))
+		else (str(_leisure_action.get("label", "休憩中")) if not _leisure_action.is_empty()
+		else ("移動・作業中" if settler.is_moving else "休憩中"))))
 	_needs_label.text = "満腹 %d　体力 %d　体温 %d\nいま: %s" % [
 		roundi(_needs.fullness), roundi(_needs.energy), roundi(_needs.body_temperature), action_text
 	]
@@ -2475,6 +2694,9 @@ func snapshot_world() -> Dictionary:
 	# R.4: current life action rides along; old saves read as idle.
 	gard["life_action"] = _life_action.duplicate(true)
 	gard["auto_craft_job"] = _auto_craft_job.duplicate(true)
+	gard["leisure_action"] = _leisure_action.duplicate(true)
+	gard["leisure_rotation"] = _leisure_rotation
+	gard["conversation_last_minute"] = _conversation_last_minute
 	var world := {
 		"clock": {
 			"year": _clock.year,
@@ -2600,6 +2822,12 @@ func apply_world(world: Dictionary) -> void:
 		var saved_job = residents[0].get("auto_craft_job", {})
 		if saved_job is Dictionary:
 			_auto_craft_job = saved_job.duplicate(true)
+		var saved_leisure = residents[0].get("leisure_action", {})
+		if saved_leisure is Dictionary and not saved_leisure.is_empty() \
+				and _life_action.is_empty():
+			_leisure_action = saved_leisure.duplicate(true)
+		_leisure_rotation = int(residents[0].get("leisure_rotation", 0))
+		_conversation_last_minute = int(residents[0].get("conversation_last_minute", -1))
 	settler.set_sleeping(_needs.sleeping)
 	# Resume walking to the life-action place after a load (R.4).
 	if str(_life_action.get("phase", "")) == "moving" and not _needs.sleeping:
@@ -2618,5 +2846,6 @@ func apply_world(world: Dictionary) -> void:
 	_sleep_skip_button.visible = _needs.sleeping \
 		and not (_clock.minute_of_day >= 360 and _clock.minute_of_day < 1320)
 	_last_warm_note_day = -1
+	_sync_reserve_ui()
 	_update_camera_targets()
 	_update_daylight()

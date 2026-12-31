@@ -2,21 +2,26 @@
 
 M1 through M4 of 『森のほとり、灯りの家』. The initial map is an 80 x 80 tile area. The player gives destinations and work orders; the settler moves and harvests automatically. The prototype includes resource harvesting, plank crafting, building placement, a day/night clock, simple needs, and a base/field mini window. Numeric resource, recipe, building, and simulation definitions live in JSON under `data`.
 
-## Run (PowerShell, from project root)
+## Run (PowerShell, from the repository root)
 
-    Set-Location .\game
+    Set-Location .
     & 'C:\Users\user\AppData\Local\Programs\Godot\4.8\Godot_v4.8-stable_win64_console.exe' --path .
 
 ## Tests
 
-    Set-Location .\game
+    Set-Location .
     & 'C:\Users\user\AppData\Local\Programs\Godot\4.8\Godot_v4.8-stable_win64_console.exe' --headless --path . --script res://tests/test_navigation.gd
     & 'C:\Users\user\AppData\Local\Programs\Godot\4.8\Godot_v4.8-stable_win64_console.exe' --headless --path . --script res://tests/test_resource_harvest.gd
     & 'C:\Users\user\AppData\Local\Programs\Godot\4.8\Godot_v4.8-stable_win64_console.exe' --headless --path . --script res://tests/test_crafting_placement.gd
     & 'C:\Users\user\AppData\Local\Programs\Godot\4.8\Godot_v4.8-stable_win64_console.exe' --headless --path . --script res://tests/test_life_simulation.gd
+    & 'C:\Users\user\AppData\Local\Programs\Godot\4.8\Godot_v4.8-stable_win64_console.exe' --headless --path . --script res://tests/test_stage1_regressions.gd
+    & 'C:\Users\user\AppData\Local\Programs\Godot\4.8\Godot_v4.8-stable_win64_console.exe' --headless --path . --script res://tests/test_work_orders.gd
     & 'C:\Users\user\AppData\Local\Programs\Godot\4.8\Godot_v4.8-stable_win64_console.exe' --headless --path . --script res://tests/test_spec_data.gd
+    & 'C:\Users\user\AppData\Local\Programs\Godot\4.8\Godot_v4.8-stable_win64_console.exe' --headless --path . --script res://tests/test_save_system.gd
+    & 'C:\Users\user\AppData\Local\Programs\Godot\4.8\Godot_v4.8-stable_win64_console.exe' --headless --path . --script res://tests/test_title_screen.gd
+    & 'C:\Users\user\AppData\Local\Programs\Godot\4.8\Godot_v4.8-stable_win64_console.exe' --headless --path . --script res://tests/test_world_save.gd
 
-Construction completes immediately in this prototype. Hauling, work queues, and the later milestones are outside the M1-M4 scope.
+Construction completes immediately in this prototype. Hauling and the later milestones are outside the implemented scope.
 
 ## Specification data (spec v1.11)
 
@@ -33,3 +38,59 @@ ahead of the milestones that will use them (loading them does not change M1-M4 g
 
 `scripts/data/spec_data.gd` loads these files, and `tests/test_spec_data.gd` checks them
 against the master table and the existing `data/recipes.json`.
+
+## Save format (spec v1.13, appendix M)
+
+Stage 1 of the migration to the full version starts with saves:
+`data/save_format.json` and `scripts/save/save_system.gd` (checked by
+`tests/test_save_system.gd`) define the autosave slot + 3 manual slots,
+versioned JSON (`schema_version`), atomic write via a temporary file keeping
+one `.bak` generation, corrupt or unmigratable data reported and left in
+place with backup restore, and global settings stored separately from saves.
+The title screen and slot picker (`scripts/ui/title_screen.gd`, checked by
+`tests/test_title_screen.gd`) now sit in front of the game: つづきから loads
+the newest save, はじめから starts a new game and writes the autosave,
+ロード picks a slot, 設定 edits the separate settings, and the HUD セーブ
+button saves manually. The full world state is now saved and restored
+(every `world_keys` entry in `data/save_format.json`: clock, weather,
+residents, buildings, furniture, construction, inventory, reserve
+settings, work orders, unlocks, areas, immigrants, crops, money, Rita,
+travelers, records; sections whose systems arrive in later stages ride
+along unchanged), the autosave fires every morning at 6:00 and on
+important events with a small 保存中… indicator, and corrupt or
+newer-format slots are shown in the picker without being deleted, with
+前の保存に戻す restoring the `.bak` generation
+(`tests/test_world_save.gd`). The current specification is
+`docs/森のほとり、灯りの家_詳細仕様書_v1.17.md`.
+
+HUD panels （指示／時計／小窓／通知） toggle from the top row or keys
+1-4 / Tab, with a notification list (max 5 shown / 20 kept, same text
+once per day, important ones kept) and 1280x720 integer-scaled stretch
+(spec v1.15 appendix N, `data/ui.json`, `tests/test_hud_visibility.gd`).
+Tutorial goals and help (spec v1.16 appendix O, `data/tutorial.json`,
+`scripts/ui/goal_tracker.gd`, `tests/test_tutorial_goals.gd`): six early
+goals （焚き火→草の寝床→屋根修理→貯蔵箱→かまど→空き家） shown one at a
+time on a goal card with material counts, judged from the world state so
+building ahead counts as done, a guiding bubble at most once per goal
+per day, and a help panel (？ button / H key) that does not stop time.
+
+## Art assets (user-generated)
+
+Character, tree, and hut sprites under `assets/` were generated by the project
+owner and processed (white background removed, trimmed, sheet-aligned) before
+being committed:
+
+- `assets/characters/gard.png` — protagonist Gard, 4 directions x 4 frames (48x64 cells)
+- `assets/characters/mira.png` — craftsman Mira, same layout (not in game yet)
+- `assets/trees/tree_broadleaf.png` / `tree_pine.png` / `tree_dead.png`
+- `assets/buildings/hut_broken.png` / `hut_repaired.png` — hunter hut before/after roof repair
+
+Ground, river, campfire, day/night tinting, and UI remain procedural drawing.
+
+Work-order kinds (spec v1.17 appendix P, `data/orders.json`,
+`tests/test_order_kinds.gd`): harvest orders are normal (collect N
+more), target-count (collect until the inventory holds N, judged from
+the inventory), or urgent (jumps to the front); priority is
+urgent > normal > target, a met target is not queued, and exhausted /
+no-route orders report by bubble and notification. Range-drag orders
+and the shortage-notification action button are the next slice (P.4.2).

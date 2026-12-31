@@ -8,6 +8,7 @@ const SettlerScript = preload("res://scripts/actors/settler.gd")
 const SaveSystemScript = preload("res://scripts/save/save_system.gd")
 const TitleScreenScript = preload("res://scripts/ui/title_screen.gd")
 const NotificationListScript = preload("res://scripts/ui/notification_list.gd")
+const GoalTrackerScript = preload("res://scripts/ui/goal_tracker.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -67,6 +68,15 @@ var _hud_all_hidden: bool = false
 var _notifications = NotificationListScript.new()
 var _notification_list_box: VBoxContainer
 var _notification_empty_label: Label
+# Tutorial goals and help (appendix O): judged from the world state,
+# guidance only. Card visibility is a global setting (M.4).
+var _goals = GoalTrackerScript.new()
+var _goal_card: PanelContainer
+var _goal_label: Label
+var _goal_index: int = -1
+var _goal_bubble_day: Dictionary = {}
+var _help_panel: PanelContainer
+var _help_goal_toggle: CheckBox
 # World-state sections whose systems arrive in later stages (weather,
 # immigrants, crops, Rita, travelers, records...). They are saved and
 # restored as-is from now on (appendix M.4) so those stages only fill
@@ -337,6 +347,8 @@ func _build_hud() -> void:
 	mini_stack.add_child(_mini_container)
 	_build_notification_panel(canvas)
 	_build_hud_toolbar(canvas)
+	_build_goal_card(canvas)
+	_build_help_panel(canvas)
 	_apply_saved_hud_visibility()
 	_saving_label = Label.new()
 	_saving_label.name = "SavingLabel"
@@ -385,7 +397,7 @@ func _build_hud_toolbar(canvas: CanvasLayer) -> void:
 	var bar := HBoxContainer.new()
 	bar.name = "HudToolbar"
 	bar.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	bar.position = Vector2(-170, 10)
+	bar.position = Vector2(-205, 10)
 	bar.add_theme_constant_override("separation", 6)
 	canvas.add_child(bar)
 	for panel_def in NotificationListScript.load_config().get("panels", []):
@@ -400,6 +412,14 @@ func _build_hud_toolbar(canvas: CanvasLayer) -> void:
 		button.toggled.connect(_on_hud_toggle.bind(panel_id))
 		bar.add_child(button)
 		_hud_toggle_buttons[panel_id] = button
+	# Help button at the right end of the row (appendix O.3).
+	var help_button := Button.new()
+	help_button.name = "HelpButton"
+	help_button.text = "？ H"
+	help_button.tooltip_text = "ヘルプ（キー H）"
+	_style_button(help_button)
+	help_button.pressed.connect(toggle_help)
+	bar.add_child(help_button)
 
 
 func _on_hud_toggle(enabled: bool, panel_id: String) -> void:
@@ -412,6 +432,7 @@ func set_panel_visible(panel_id: String, visible: bool) -> void:
 	if _hud_toggle_buttons.has(panel_id):
 		_hud_toggle_buttons[panel_id].set_pressed_no_signal(visible)
 	_save_hud_visibility()
+	_refresh_goal_card(false)
 
 
 func is_panel_visible(panel_id: String) -> bool:
@@ -488,6 +509,128 @@ func _refresh_notification_list() -> void:
 		_notification_list_box.add_child(row)
 
 
+# --- Tutorial goals and help (appendix O) ---
+
+func _build_goal_card(canvas: CanvasLayer) -> void:
+	_goal_card = PanelContainer.new()
+	_goal_card.name = "GoalCard"
+	_goal_card.position = Vector2(16, 16)
+	_goal_card.custom_minimum_size = Vector2(300, 0)
+	_goal_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_goal_card.add_theme_stylebox_override("panel", _panel_style())
+	canvas.add_child(_goal_card)
+	_goal_label = Label.new()
+	_goal_label.name = "GoalLabel"
+	_goal_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_style_label(_goal_label, 13, Color("f5d9a0"))
+	_goal_card.add_child(_goal_label)
+	_goal_card.visible = bool(_saves.load_settings().get("goal_card_visible", true))
+	_refresh_goal_card(false)
+
+
+func _build_help_panel(canvas: CanvasLayer) -> void:
+	_help_panel = PanelContainer.new()
+	_help_panel.name = "HelpPanel"
+	_help_panel.set_anchors_preset(Control.PRESET_CENTER)
+	_help_panel.position = Vector2(-320, -300)
+	_help_panel.custom_minimum_size = Vector2(640, 0)
+	_help_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_help_panel.add_theme_stylebox_override("panel", _panel_style())
+	_help_panel.visible = false
+	canvas.add_child(_help_panel)
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 6)
+	_help_panel.add_child(stack)
+	var heading := Label.new()
+	heading.text = "暮らしの手引き（H／Escで閉じる。時間は止まりません）"
+	_style_label(heading, 15, Color("f5d9a0"))
+	stack.add_child(heading)
+	for section in _goals.help_sections:
+		var title := Label.new()
+		title.text = "■ " + str(section.get("title", ""))
+		_style_label(title, 13, Color("f5d9a0"))
+		stack.add_child(title)
+		for line in section.get("lines", []):
+			var label := Label.new()
+			label.text = "　" + str(line)
+			label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_style_label(label, 12)
+			stack.add_child(label)
+	_help_goal_toggle = CheckBox.new()
+	_help_goal_toggle.name = "GoalCardToggle"
+	_help_goal_toggle.text = "目標札を表示する"
+	_help_goal_toggle.button_pressed = _goal_card.visible
+	_help_goal_toggle.toggled.connect(set_goal_card_visible)
+	stack.add_child(_help_goal_toggle)
+
+
+func toggle_help() -> void:
+	_help_panel.visible = not _help_panel.visible
+
+
+func is_help_visible() -> bool:
+	return is_instance_valid(_help_panel) and _help_panel.visible
+
+
+func set_goal_card_visible(visible: bool) -> void:
+	_goal_card.visible = visible
+	if is_instance_valid(_help_goal_toggle):
+		_help_goal_toggle.set_pressed_no_signal(visible)
+	var settings: Dictionary = _saves.load_settings()
+	settings["goal_card_visible"] = visible
+	_saves.save_settings(settings)
+
+
+func current_goal_index() -> int:
+	return _goal_index
+
+
+func goal_card_text() -> String:
+	return _goal_label.text if is_instance_valid(_goal_label) else ""
+
+
+## Re-judges goals from the world state (O.1). With announce, newly
+## completed goals add a notification and the next goal gets a guiding
+## bubble; loading/starting re-judges silently. The same goal's bubble
+## shows at most once per game day (O.2).
+func _refresh_goal_card(announce: bool) -> void:
+	if not is_instance_valid(_goal_label):
+		return
+	var index: int = _goals.current_index(
+		area_view.get_building_snapshot(), area_view.get_object_snapshot())
+	if announce and _goal_index >= 0 and index > _goal_index:
+		for i in range(_goal_index, index):
+			add_notification("info", str(_goals.goals[i].get("done_text", "")))
+	var switched := index != _goal_index
+	_goal_index = index
+	if index >= _goals.goals.size():
+		_goal_label.text = "目標：%s" % _goals.all_done_text
+	else:
+		var goal: Dictionary = _goals.goals[index]
+		var parts: PackedStringArray = []
+		var costs: Dictionary = _goals.costs_for(goal)
+		for item_id in costs:
+			parts.append("%s %d/%d" % [_goals.item_name(str(item_id)),
+				int(_inventory.get(str(item_id), 0)), int(costs[item_id])])
+		_goal_label.text = "目標：%s\n%s" % [goal.get("name", ""), "　".join(parts)]
+	# Sit below the instruction panel at the top-left (O.2); when that
+	# panel is hidden the card takes the corner itself.
+	var main_panel: Control = _hud_panels.get("main")
+	_goal_card.position = Vector2(16, 16 + (main_panel.size.y + 8.0
+		if main_panel != null and main_panel.visible else 0.0))
+	if announce and switched and index < _goals.goals.size():
+		_show_goal_bubble(index)
+
+
+func _show_goal_bubble(index: int) -> void:
+	var goal: Dictionary = _goals.goals[index]
+	var goal_id := str(goal.get("id", ""))
+	if int(_goal_bubble_day.get(goal_id, -1)) == _clock.total_day_index:
+		return
+	_goal_bubble_day[goal_id] = _clock.total_day_index
+	settler.show_bubble(str(goal.get("bubble", "")))
+
+
 func _process(delta: float) -> void:
 	settler.movement_paused = _clock.paused
 	if _game_started and not _clock.paused:
@@ -503,6 +646,10 @@ func _process(delta: float) -> void:
 	if advanced_minutes > 0:
 		if _clock.total_day_index != previous_day_index:
 			area_view.advance_day(_clock.total_day_index)
+			# Morning guidance bubble, once a day (appendix O.2).
+			if _game_started and _goal_index >= 0 \
+					and _goal_index < _goals.goals.size():
+				_show_goal_bubble(_goal_index)
 		# Autosave every morning at 6:00 (appendix M.3): fire once when
 		# the clock crosses a 6:00 boundary while playing.
 		if _game_started:
@@ -641,6 +788,7 @@ func _on_mini_window_input(event: InputEvent) -> void:
 func _on_world_state_changed() -> void:
 	if is_instance_valid(_mini_area):
 		_mini_area.sync_state_from(area_view)
+	_refresh_goal_card(_game_started)
 
 func _on_pause_pressed() -> void:
 	_clock.paused = not _clock.paused
@@ -716,6 +864,14 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not _game_started:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_H:
+			toggle_help()
+			get_viewport().set_input_as_handled()
+			return
+		if event.keycode == KEY_ESCAPE and is_help_visible():
+			_help_panel.visible = false
+			get_viewport().set_input_as_handled()
+			return
 		# Panel toggles (appendix N.1): 1=指示 2=時計 3=小窓 4=通知、Tab=全部。
 		var panel_by_key := {KEY_1: "main", KEY_2: "clock", KEY_3: "mini", KEY_4: "notifications"}
 		if event.keycode == KEY_TAB:
@@ -1126,6 +1282,7 @@ func _refresh_inventory() -> void:
 		_inventory["wood"], _inventory["branch"], _inventory["stone"],
 		_inventory["grass"], _inventory["clay"], _inventory["berries"], _inventory["plank"]
 	]
+	_refresh_goal_card(false)
 
 
 
@@ -1165,6 +1322,10 @@ func start_new_game() -> void:
 	_clock.paused = false
 	settler.movement_paused = false
 	# Autosave right after a new game starts (M.3).
+	_goal_index = -1
+	_refresh_goal_card(false)
+	if _goal_index >= 0 and _goal_index < _goals.goals.size():
+		_show_goal_bubble(_goal_index)
 	autosave_now("new_game_start")
 	_status_label.text = "森のほとりに着いた。素材をクリックして採取を指示しよう。"
 	_update_clock_display()
@@ -1188,6 +1349,8 @@ func load_from_slot(slot_id: String) -> bool:
 	_title_layer.visible = false
 	_clock.paused = false
 	settler.movement_paused = false
+	_goal_index = -1
+	_refresh_goal_card(false)
 	_status_label.text = "ロードした。続きをどうぞ。"
 	_refresh_inventory()
 	_refresh_harvest_order_list()

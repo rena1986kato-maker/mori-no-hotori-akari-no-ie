@@ -61,7 +61,18 @@ important events with a small 保存中… indicator, and corrupt or
 newer-format slots are shown in the picker without being deleted, with
 前の保存に戻す restoring the `.bak` generation
 (`tests/test_world_save.gd`). The current specification is
-`docs/森のほとり、灯りの家_詳細仕様書_v1.14.md`.
+`docs/森のほとり、灯りの家_詳細仕様書_v1.16.md`.
+
+HUD panels （指示／時計／小窓／通知） toggle from the top row or keys
+1-4 / Tab, with a notification list (max 5 shown / 20 kept, same text
+once per day, important ones kept) and 1280x720 integer-scaled stretch
+(spec v1.15 appendix N, `data/ui.json`, `tests/test_hud_visibility.gd`).
+Tutorial goals and help (spec v1.16 appendix O, `data/tutorial.json`,
+`scripts/ui/goal_tracker.gd`, `tests/test_tutorial_goals.gd`): six early
+goals （焚き火→草の寝床→屋根修理→貯蔵箱→かまど→空き家） shown one at a
+time on a goal card with material counts, judged from the world state so
+building ahead counts as done, a guiding bubble at most once per goal
+per day, and a help panel (？ button / H key) that does not stop time.
 
 ## Art assets (user-generated)
 

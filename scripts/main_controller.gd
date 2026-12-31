@@ -9,6 +9,7 @@ const SaveSystemScript = preload("res://scripts/save/save_system.gd")
 const TitleScreenScript = preload("res://scripts/ui/title_screen.gd")
 const NotificationListScript = preload("res://scripts/ui/notification_list.gd")
 const GoalTrackerScript = preload("res://scripts/ui/goal_tracker.gd")
+const RangeSelectionScript = preload("res://scripts/world/range_selection.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -30,6 +31,13 @@ var _harvest_target_toggle: CheckBox
 var _harvest_urgent_toggle: CheckBox
 var _order_messages: Dictionary = {}
 var _order_max_quantity: int = 99
+var _range_min_drag_pixels: float = 12.0
+# Range-drag state (appendix P.2). A press only becomes a range order
+# once it moves past the threshold; a small drag stays a click.
+var _drag_start_local: Vector2 = Vector2.ZERO
+var _drag_current_local: Vector2 = Vector2.ZERO
+var _drag_pending: bool = false
+var _range_overlay: Node2D
 var _harvest_order_list: VBoxContainer
 var _harvest_order_notice: Label
 var _main_focus: String = "base"
@@ -129,6 +137,7 @@ func _load_simulation_config() -> void:
 		if orders_data is Dictionary:
 			_order_messages = orders_data.get("messages", {})
 			_order_max_quantity = int(orders_data.get("max_quantity", 99))
+			_range_min_drag_pixels = float(orders_data.get("range_drag", {}).get("min_drag_pixels", 12))
 	_fast_forward_multiplier = float(data.get("clock", {}).get("fast_forward_multiplier", 3.0))
 	_crafting.load_catalog()
 
@@ -175,6 +184,12 @@ func _build_world_views() -> void:
 	_mini_container.size = Vector2(320, 180)
 	_mini_container.gui_input.connect(_on_mini_window_input)
 	_mini_container.add_child(viewport)
+	_range_overlay = Node2D.new()
+	_range_overlay.name = "RangeSelection"
+	_range_overlay.z_index = 50
+	_range_overlay.set_script(RangeSelectionScript)
+	_range_overlay.visible = false
+	area_view.add_child(_range_overlay)
 	_update_camera_targets()
 
 
@@ -493,9 +508,9 @@ func _save_hud_visibility() -> void:
 
 ## Adds a quiet notification (appendix C / N.2). Same kind+text is
 ## reported at most once per game day; important ones always show.
-func add_notification(kind: String, text: String) -> int:
+func add_notification(kind: String, text: String, actions: Array = []) -> int:
 	var entry_id: int = _notifications.add(
-		kind, text, _clock.total_day_index, _clock.minute_of_day)
+		kind, text, _clock.total_day_index, _clock.minute_of_day, actions)
 	if entry_id >= 0:
 		_refresh_notification_list()
 	return entry_id
@@ -514,6 +529,8 @@ func _refresh_notification_list() -> void:
 	var entries: Array[Dictionary] = _notifications.visible_entries()
 	_notification_empty_label.visible = entries.is_empty()
 	for entry in entries:
+		var entry_box := VBoxContainer.new()
+		entry_box.add_theme_constant_override("separation", 3)
 		var row := HBoxContainer.new()
 		var label := Label.new()
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -530,7 +547,22 @@ func _refresh_notification_list() -> void:
 		_style_button(close)
 		close.pressed.connect(dismiss_notification.bind(int(entry["id"])))
 		row.add_child(close)
-		_notification_list_box.add_child(row)
+		entry_box.add_child(row)
+		# Shortage notices carry a per-material order button (P.3).
+		# Nothing is ordered until the player presses it.
+		for action in entry.get("actions", []):
+			if not action is Dictionary:
+				continue
+			var action_button := Button.new()
+			action_button.name = "ShortageOrderButton_" + str(action.get("item_id", ""))
+			action_button.text = str(_order_messages.get(
+				"shortage_order_button", "%sの採取指示を出す")) % action.get("name", "素材")
+			action_button.tooltip_text = "不足分を目標数として採取指示を出す"
+			_style_button(action_button)
+			action_button.pressed.connect(order_shortage_material.bind(
+				str(action.get("item_id", "")), int(action.get("deficit", 0))))
+			entry_box.add_child(action_button)
+		_notification_list_box.add_child(entry_box)
 
 
 # --- Tutorial goals and help (appendix O) ---
@@ -856,15 +888,13 @@ func _on_recipe_pressed(recipe_id: String) -> void:
 	if str(recipe.get("kind", "")) == "material":
 		var result: Dictionary = _crafting.craft_material(recipe_id, _inventory)
 		if result.is_empty():
-			_status_label.text = _missing_text(recipe_id)
-			add_notification("shortage", _status_label.text)
+			_notify_recipe_shortage(recipe_id)
 			return
 		_refresh_inventory()
 		_status_label.text = "%sを作った。" % recipe.get("name", "中間材")
 		return
 	if not _crafting.can_afford(recipe_id, _inventory):
-		_status_label.text = _missing_text(recipe_id)
-		add_notification("shortage", _status_label.text)
+		_notify_recipe_shortage(recipe_id)
 		return
 	_selected_recipe_id = recipe_id
 	if str(recipe.get("kind", "")) == "repair":
@@ -883,6 +913,46 @@ func _missing_text(recipe_id: String) -> String:
 	for item_id in missing:
 		parts.append("%s %d" % [item_names.get(str(item_id), str(item_id)), int(missing[item_id])])
 	return "材料が足りない: " + "、".join(parts)
+
+
+## Shortage notice with a "採取指示を出す" button per missing material
+## (appendix P.3). Planks are gathered as wood (plank = wood x1).
+func _notify_recipe_shortage(recipe_id: String) -> void:
+	_status_label.text = _missing_text(recipe_id)
+	var item_names := {
+		"wood": "木材", "branch": "枝", "stone": "石", "grass": "草",
+		"clay": "粘土", "plank": "板材", "berries": "木の実"
+	}
+	var actions: Array = []
+	for item_id in _crafting.missing_materials(recipe_id, _inventory):
+		var harvest_item := "wood" if str(item_id) == "plank" else str(item_id)
+		if area_view.get_available_resource_ids(harvest_item).is_empty():
+			continue
+		actions.append({
+			"item_id": harvest_item,
+			"name": item_names.get(harvest_item, harvest_item),
+			"deficit": int(_crafting.missing_materials(recipe_id, _inventory)[item_id]),
+		})
+	add_notification("shortage", _status_label.text, actions)
+
+
+## Pressing a shortage button queues a target-count order for the
+## deficit plus what is already in stock (appendix P.3).
+func order_shortage_material(item_id: String, deficit: int) -> int:
+	if deficit <= 0:
+		return -1
+	var resource_ids: Array[String] = area_view.get_available_resource_ids(item_id)
+	if resource_ids.is_empty():
+		_status_label.text = "その素材は今は採れる場所がない。"
+		return -1
+	var target := int(_inventory.get(item_id, 0)) + deficit
+	var order_id := enqueue_harvest_order(resource_ids[0], target, "target")
+	if order_id > 0:
+		var resource: Dictionary = area_view.get_resource_by_id(resource_ids[0])
+		_status_label.text = str(_order_messages.get(
+			"shortage_ordered", "%sを在庫%d個まで集める指示を予約した。")) % [
+			resource.get("name", "素材"), target]
+	return order_id
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not _game_started:
@@ -908,22 +978,55 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 	if _needs.sleeping:
+		_cancel_range_drag()
 		return
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		if _drag_pending:
+			_cancel_range_drag()
+			_status_label.text = "範囲指定を取り消した。"
+			return
 		_selected_recipe_id = ""
 		_pending_placement_recipe_id = ""
 		_pending_placement_anchor = Vector2i(-1, -1)
 		area_view.hide_placement_preview()
 		_status_label.text = "指示を取り消した。"
 		return
-	if event is InputEventMouseMotion and not _selected_recipe_id.is_empty():
-		_update_placement_preview(area_view.get_global_mouse_position())
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT \
+			and event.pressed and _drag_pending:
+		_cancel_range_drag()
+		_status_label.text = "範囲指定を取り消した。"
 		return
-	if not (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed):
+	if event is InputEventMouseMotion:
+		if not _selected_recipe_id.is_empty():
+			_update_placement_preview(area_view.get_global_mouse_position())
+			return
+		if _drag_pending:
+			_drag_current_local = area_view.to_local(area_view.get_global_mouse_position())
+			_update_range_overlay()
+		return
+	if not (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT):
 		return
 	var local_click: Vector2 = area_view.to_local(area_view.get_global_mouse_position())
-	if not _selected_recipe_id.is_empty():
-		_handle_recipe_click(local_click)
+	if event.pressed:
+		if not _selected_recipe_id.is_empty():
+			_handle_recipe_click(local_click)
+			return
+		if not _pending_placement_recipe_id.is_empty():
+			return
+		# Begin a possible range drag (P.2); a short drag stays a click.
+		_drag_start_local = local_click
+		_drag_current_local = local_click
+		_drag_pending = true
+		return
+	# Left button released: confirm the range, or treat as a click.
+	if not _drag_pending:
+		return
+	_drag_current_local = local_click
+	var drag_distance := _drag_start_local.distance_to(_drag_current_local)
+	var drag_start := _drag_start_local
+	_cancel_range_drag()
+	if drag_distance >= _range_min_drag_pixels:
+		_confirm_range_drag(drag_start, local_click)
 		return
 	if not _pending_placement_recipe_id.is_empty():
 		return
@@ -950,6 +1053,100 @@ func _unhandled_input(event: InputEvent) -> void:
 	settler.follow_path(path, area_view.tile_size)
 	_status_label.text = "移動先を指示した。ガルドが自動で歩いている。"
 
+func _cancel_range_drag() -> void:
+	_drag_pending = false
+	if is_instance_valid(_range_overlay):
+		_range_overlay.hide_selection()
+
+
+func _range_rect(start: Vector2, end: Vector2) -> Rect2:
+	return Rect2(start, end - start).abs()
+
+
+## Same-material resources inside the drag rectangle (P.2): the kind
+## comes from the drag start, or the first resource found in the rect.
+func select_range_resources(start: Vector2, end: Vector2) -> Dictionary:
+	var in_rect: Array[Dictionary] = area_view.get_resources_in_rect(_range_rect(start, end))
+	if in_rect.is_empty():
+		return {"resources": [], "item_id": "", "name": "", "total": 0, "count": 0}
+	var start_resource: Dictionary = area_view.get_resource_at(start)
+	var item_id := str(start_resource.get("item_id", "")) \
+		if not start_resource.is_empty() else str(in_rect[0].get("item_id", ""))
+	var selected: Array[Dictionary] = []
+	var total := 0
+	for resource in in_rect:
+		if str(resource.get("item_id", "")) == item_id:
+			selected.append(resource)
+			total += int(resource.get("amount", 0))
+	return {
+		"resources": selected,
+		"item_id": item_id,
+		"name": str(selected[0].get("name", "素材")) if not selected.is_empty() else "",
+		"total": total,
+		"count": selected.size(),
+	}
+
+
+func _update_range_overlay() -> void:
+	if _drag_start_local.distance_to(_drag_current_local) < _range_min_drag_pixels:
+		_range_overlay.hide_selection()
+		return
+	var selection := select_range_resources(_drag_start_local, _drag_current_local)
+	var text := str(_order_messages.get("range_none", "その範囲に採れる素材がない。"))
+	if int(selection.get("count", 0)) > 0:
+		text = str(_order_messages.get("range_dragging", "%s %dか所・合計%d個")) % [
+			selection.get("name", "素材"), int(selection["count"]), int(selection["total"])]
+	_range_overlay.show_selection(_range_rect(_drag_start_local, _drag_current_local), text)
+
+
+## Confirms a range drag as one order (P.2). The quantity is capped by
+## the total left in the rectangle; a harvest count above 1 caps it
+## further, otherwise the whole range is ordered.
+func enqueue_range_harvest_order(start: Vector2, end: Vector2,
+		requested_quantity: int = -1, kind: String = "normal",
+		urgent: bool = false) -> int:
+	var selection := select_range_resources(start, end)
+	if int(selection.get("count", 0)) == 0:
+		_status_label.text = str(_order_messages.get(
+			"range_none", "その範囲に採れる素材がない。"))
+		return -1
+	var total := int(selection["total"])
+	var quantity := total
+	if requested_quantity > 1:
+		quantity = mini(requested_quantity, total)
+	if kind == "target":
+		quantity = int(_inventory.get(str(selection["item_id"]), 0)) + quantity
+	var resources: Array = selection["resources"]
+	var resource_ids: Array[String] = []
+	for resource in resources:
+		resource_ids.append(str(resource.get("id", "")))
+	var order_id := enqueue_harvest_order(resource_ids[0], quantity, kind, urgent)
+	if order_id > 0:
+		for order in _harvest_orders:
+			if int(order.get("id", -1)) == order_id:
+				order["resource_ids"] = resource_ids
+		_status_label.text = str(_order_messages.get(
+			"range_order", "%sを範囲で%dか所、合計%d個集める指示を予約した。")) % [
+			selection.get("name", "素材"), int(selection["count"]),
+			quantity if kind != "target" else quantity - int(_inventory.get(str(selection["item_id"]), 0))]
+		_refresh_harvest_order_list()
+	elif order_id == 0:
+		_status_label.text = str(_order_messages.get(
+			"target_already_met", "%sはもう目標の%d個ある。")) % [
+			selection.get("name", "素材"), quantity]
+	return order_id
+
+
+func _confirm_range_drag(start: Vector2, end: Vector2) -> void:
+	var requested := roundi(_harvest_quantity.value) \
+		if is_instance_valid(_harvest_quantity) else -1
+	var kind := "target" if is_instance_valid(_harvest_target_toggle) \
+		and _harvest_target_toggle.button_pressed else "normal"
+	var urgent := is_instance_valid(_harvest_urgent_toggle) \
+		and _harvest_urgent_toggle.button_pressed
+	enqueue_range_harvest_order(start, end, requested, kind, urgent)
+
+
 func _handle_recipe_click(local_click: Vector2) -> void:
 	var recipe: Dictionary = _crafting.get_recipe(_selected_recipe_id)
 	if str(recipe.get("kind", "")) == "repair":
@@ -962,8 +1159,7 @@ func _handle_recipe_click(local_click: Vector2) -> void:
 			_clear_selected_recipe()
 			return
 		if not _crafting.try_spend(_selected_recipe_id, _inventory):
-			_status_label.text = _missing_text(_selected_recipe_id)
-			add_notification("shortage", _status_label.text)
+			_notify_recipe_shortage(_selected_recipe_id)
 			return
 		area_view.repair_roof(str(building.get("id", "")))
 		_refresh_inventory()
@@ -976,8 +1172,7 @@ func _handle_recipe_click(local_click: Vector2) -> void:
 		_status_label.text = "そこには置けない。赤い場所を避けて設置先を選ぶ。"
 		return
 	if not _crafting.can_afford(_selected_recipe_id, _inventory):
-		_status_label.text = _missing_text(_selected_recipe_id)
-		add_notification("shortage", _status_label.text)
+		_notify_recipe_shortage(_selected_recipe_id)
 		return
 	var settler_cell: Vector2i = area_view.world_to_tile(area_view.to_local(settler.global_position))
 	if _tile_in_placement_footprint(recipe, anchor, settler_cell):
@@ -992,8 +1187,7 @@ func _handle_recipe_click(local_click: Vector2) -> void:
 		_clear_selected_recipe()
 		return
 	if not _crafting.try_spend(_selected_recipe_id, _inventory):
-		_status_label.text = _missing_text(_selected_recipe_id)
-		add_notification("shortage", _status_label.text)
+		_notify_recipe_shortage(_selected_recipe_id)
 		return
 	if not area_view.place_object(recipe, anchor):
 		_status_label.text = "配置できなかった。材料は消費していない。"
@@ -1095,8 +1289,7 @@ func _complete_pending_placement() -> void:
 	_pending_placement_recipe_id = ""
 	_pending_placement_anchor = Vector2i(-1, -1)
 	if not _crafting.try_spend(recipe_id, _inventory):
-		_status_label.text = _missing_text(recipe_id)
-		add_notification("shortage", _status_label.text)
+		_notify_recipe_shortage(recipe_id)
 		return
 	if not area_view.place_object(recipe, anchor):
 		_status_label.text = "配置できなかった。材料は消費していない。"
@@ -1262,6 +1455,13 @@ func _refresh_harvest_order_list() -> void:
 
 func _find_resource_for_order(order: Dictionary, start: Vector2i) -> String:
 	var resource_ids: Array[String] = area_view.get_available_resource_ids(str(order.get("item_id", "")))
+	var range_ids: Array = order.get("resource_ids", [])
+	if not range_ids.is_empty():
+		var in_range: Array[String] = []
+		for resource_id in resource_ids:
+			if range_ids.has(resource_id):
+				in_range.append(resource_id)
+		resource_ids = in_range
 	var preferred_id := str(order.get("resource_id", ""))
 	if resource_ids.has(preferred_id):
 		resource_ids.erase(preferred_id)

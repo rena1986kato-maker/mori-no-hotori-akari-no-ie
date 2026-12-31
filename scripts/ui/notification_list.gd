@@ -29,7 +29,7 @@ func _init() -> void:
 ## kind+text was already reported on the same game day (appendix F:
 ## the same shortage is reported at most once a day). Important
 ## notifications are never deduped and never evicted by newer ones.
-func add(kind: String, text: String, day_index: int, minute_of_day: int) -> int:
+func add(kind: String, text: String, day_index: int, minute_of_day: int, actions: Array = []) -> int:
 	if dedupe_same_day and kind != "important":
 		for entry in _entries:
 			if entry["kind"] == kind and entry["text"] == text \
@@ -41,6 +41,7 @@ func add(kind: String, text: String, day_index: int, minute_of_day: int) -> int:
 		"text": text,
 		"day_index": day_index,
 		"minute_of_day": minute_of_day,
+		"actions": actions.duplicate(true),
 	}
 	_next_id += 1
 	_entries.push_front(entry)

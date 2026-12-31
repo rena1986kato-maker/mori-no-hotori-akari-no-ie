@@ -93,4 +93,8 @@ more), target-count (collect until the inventory holds N, judged from
 the inventory), or urgent (jumps to the front); priority is
 urgent > normal > target, a met target is not queued, and exhausted /
 no-route orders report by bubble and notification. Range-drag orders
-and the shortage-notification action button are the next slice (P.4.2).
+(drag over same-material spots to queue them as one order, Esc or
+right-click cancels) and the shortage notification's per-material
+"採取指示を出す" button (queues a target order for the deficit plus
+stock, only when pressed) are implemented too (P.4.2,
+`tests/test_range_and_shortage.gd`).

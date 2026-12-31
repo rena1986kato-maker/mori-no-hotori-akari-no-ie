@@ -386,6 +386,19 @@ func get_resource_at(local_position: Vector2) -> Dictionary:
 			closest_distance = distance
 	return closest
 
+## Resources whose centre lies in `rect` (local coordinates), with
+## amount left. Used by range-drag orders (appendix P.2).
+func get_resources_in_rect(rect: Rect2) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for resource in _resources:
+		if int(resource.get("amount", 0)) <= 0:
+			continue
+		var tile: Array = resource["tile"]
+		var center := tile_center(Vector2i(int(tile[0]), int(tile[1])))
+		if rect.has_point(center):
+			result.append(resource.duplicate(true))
+	return result
+
 func get_resource_work_tile(resource_id: String, start: Vector2i) -> Vector2i:
 	if not _resources_by_id.has(resource_id):
 		return Vector2i(-1, -1)

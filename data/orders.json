@@ -2,15 +2,30 @@
   "appendix": "P",
   "spec_version": "1.17",
   "note": "指示の操作性（付録P）の正本。優先順位は緊急＞通常＞目標数。目標数の達成は在庫から判定する。",
-  "kinds": ["normal", "target"],
-  "priority": {"urgent": 0, "normal": 1, "target": 2},
+  "kinds": [
+    "normal",
+    "target"
+  ],
+  "priority": {
+    "urgent": 0,
+    "normal": 1,
+    "target": 2
+  },
   "max_quantity": 99,
-  "range_drag": {"min_drag_pixels": 12, "same_kind_only": true},
+  "range_drag": {
+    "min_drag_pixels": 12,
+    "same_kind_only": true
+  },
   "messages": {
     "target_already_met": "%sはもう目標の%d個ある。",
     "target_done": "%sが目標の%d個になった。",
     "exhausted": "%sが尽きた。採れる場所がないため次の指示へ進む。",
     "no_path_bubble": "道が分からない…",
-    "no_path": "そこまでの道が見つからない。"
+    "no_path": "そこまでの道が見つからない。",
+    "range_none": "その範囲に採れる素材がない。",
+    "range_order": "%sを範囲で%dか所、合計%d個集める指示を予約した。",
+    "range_dragging": "%s %dか所・合計%d個",
+    "shortage_order_button": "%sの採取指示を出す",
+    "shortage_ordered": "%sを在庫%d個まで集める指示を予約した。"
   }
 }

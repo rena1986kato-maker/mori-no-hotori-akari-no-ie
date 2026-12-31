@@ -1,10 +1,9 @@
 extends RefCounted
-## First immigrant Mira scenario logic (spec appendix S, S.5 step 1):
-## appearance timing, request amounts and save-state shape as pure
-## logic over plain dictionaries. Numbers and wording live in
-## data/mira.json; the main controller owns movement, UI and timing.
-## One-day stay / migration / resident (S.3-S.4) arrive in step 2;
-## their state names are already reserved here.
+## First immigrant Mira scenario logic (spec appendix S):
+## appearance, request, one-day stay, migration judgement and
+## resident state as pure logic over plain dictionaries. Numbers
+## and wording live in data/mira.json; the main controller owns
+## movement, UI and timing.
 
 const CONFIG_PATH := "res://data/mira.json"
 
@@ -14,6 +13,8 @@ var appearance: Dictionary = {}
 var request: Dictionary = {}
 var old_nails: Dictionary = {}
 var messages: Dictionary = {}
+var stay: Dictionary = {}
+var migration: Dictionary = {}
 
 
 func load_config() -> bool:
@@ -31,6 +32,8 @@ func load_config() -> bool:
 	request = data.get("request", {})
 	old_nails = data.get("old_nails", {})
 	messages = data.get("messages", {})
+	stay = data.get("stay", {})
+	migration = data.get("migration", {})
 	return true
 
 
@@ -79,6 +82,11 @@ func default_state() -> Dictionary:
 		"last_nail_check_day": -1,
 		"axe_sharpened": false,
 		"vacant_house_id": "",
+		"request_done_day": -1,
+		"stay_day": -1,
+		"stay_ate": false,
+		"invite_day": -1,
+		"resident_day": -1,
 	}
 
 
@@ -92,10 +100,12 @@ func normalize_state(saved: Variant) -> Dictionary:
 			result[key] = saved[key]
 	if not states().has(str(result.get("state", ""))):
 		result["state"] = "not_appeared"
-	for key in ["stove_completed_day", "appeared_day", "last_nail_check_day"]:
+	for key in ["stove_completed_day", "appeared_day", "last_nail_check_day",
+			"request_done_day", "stay_day", "invite_day", "resident_day"]:
 		result[key] = int(result.get(key, -1))
 	result["appearance_notified"] = bool(result.get("appearance_notified", false))
 	result["axe_sharpened"] = bool(result.get("axe_sharpened", false))
+	result["stay_ate"] = bool(result.get("stay_ate", false))
 	if not str(result.get("pending_action", "")) in ["visit", "deliver"]:
 		result["pending_action"] = ""
 		result["pending_phase"] = ""
@@ -167,3 +177,43 @@ func nail_replenishment(inventory_old_nails: int,
 	var floor_total := int(old_nails.get("replenish_below_total", 3))
 	return maxi(floor_total - inventory_old_nails
 		- unharvested_old_nails, 0)
+
+
+## One-day stay is due the morning after the request completes
+## (S.3). Old saves in awaiting_one_day_stay without the day
+## field start the stay on the next morning check.
+func stay_due(state: Dictionary, total_day_index: int,
+		minute_of_day: int) -> bool:
+	if str(state.get("state", "")) != "awaiting_one_day_stay":
+		return false
+	if minute_of_day < int(stay.get("arrive_minute", 540)):
+		return false
+	return total_day_index > int(state.get("request_done_day", -1))
+
+
+## Sharpened shared axe: felling speed multiplier, once only,
+## whoever uses it (S.3, appendix F value in data/mira.json).
+func axe_speed_multiplier(state: Dictionary) -> float:
+	if bool(state.get("axe_sharpened", false)):
+		return float(stay.get("axe_speed_multiplier", 1.2))
+	return 1.0
+
+
+## Migration judgement (S.4): a move-in-ready vacant house and a
+## stove are required; food below residents x 3 only warns and
+## never blocks. `missing` holds "house" / "stove" in that order.
+func migration_check(has_house: bool, has_stove: bool,
+		food: int, resident_count: int) -> Dictionary:
+	var missing: Array[String] = []
+	if not has_house:
+		missing.append("house")
+	if not has_stove:
+		missing.append("stove")
+	var food_needed := maxi(resident_count, 1) \
+		* int(migration.get("food_per_resident", 3))
+	return {
+		"ready": missing.is_empty(),
+		"missing": missing,
+		"food_warning": food < food_needed,
+		"food_needed": food_needed,
+	}

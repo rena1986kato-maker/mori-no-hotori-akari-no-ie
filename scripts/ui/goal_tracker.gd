@@ -61,6 +61,11 @@ func evaluate(buildings: Array, objects: Array) -> Array[bool]:
 							or str(building.get("id", "")) == key:
 						done = true
 						break
+				if not done:
+					for object_data in objects:
+						if str(object_data.get("kind", "")) == key:
+							done = true
+							break
 			"roof_repaired":
 				for building in buildings:
 					if str(building.get("id", "")) == key \

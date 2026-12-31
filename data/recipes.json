@@ -1,11 +1,13 @@
 {
   "recipes": [
     { "id": "plank", "name": "板材を1枚作る", "kind": "material", "output_item": "plank", "output_amount": 1, "costs": { "wood": 1 } },
+    { "id": "stone_material", "name": "石材を1個作る", "kind": "material", "output_item": "stone_material", "output_amount": 1, "costs": { "stone": 2 } },
     { "id": "campfire", "name": "焚き火", "kind": "placeable", "object_kind": "campfire", "footprint": [2, 2], "costs": { "branch": 5, "stone": 3 } },
     { "id": "grass_bed", "name": "草の寝床", "kind": "placeable", "object_kind": "grass_bed", "footprint": [2, 1], "costs": { "grass": 10 } },
     { "id": "roof_repair", "name": "猟師小屋の屋根修理", "kind": "repair", "target_id": "hunter_hut", "costs": { "grass": 15, "branch": 5 } },
     { "id": "storage_box", "name": "貯蔵箱", "kind": "placeable", "object_kind": "storage_box", "footprint": [2, 1], "costs": { "plank": 6 } },
     { "id": "stove", "name": "かまど", "kind": "placeable", "object_kind": "stove", "footprint": [2, 2], "costs": { "stone": 10, "clay": 5 } },
-    { "id": "bed", "name": "ベッド", "kind": "placeable", "object_kind": "bed", "footprint": [2, 1], "requires_indoors": true, "costs": { "plank": 4, "grass": 5 } }
+    { "id": "bed", "name": "ベッド", "kind": "placeable", "object_kind": "bed", "footprint": [2, 1], "requires_indoors": true, "costs": { "plank": 4, "grass": 5 } },
+    { "id": "vacant_house", "name": "空き家", "kind": "placeable", "object_kind": "vacant_house", "footprint": [6, 5], "costs": { "plank": 20, "stone_material": 8, "grass": 20 } }
   ]
 }

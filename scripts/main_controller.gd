@@ -54,6 +54,7 @@ var _inventory: Dictionary = {
 	"clay": 0,
 	"berries": 0,
 	"plank": 0,
+	"stone_material": 0,
 	"torch": 0,
 	"old_nail": 0,
 }
@@ -108,6 +109,9 @@ var _mini_mira_node: Node2D
 var _mira_panel: PanelContainer
 var _mira_panel_box: VBoxContainer
 var _mira_panel_text: String = ""
+var _accept_immigrants: bool = true
+var _accept_immigrants_toggle: CheckBox
+var _mira_cell: Vector2i = Vector2i(39, 75)
 var _saves = SaveSystemScript.new()
 var _title_layer: CanvasLayer
 var _title_screen: Control
@@ -179,6 +183,7 @@ func _load_simulation_config() -> void:
 	_autonomy.load_config()
 	_mira.load_config()
 	var saved_settings: Dictionary = _saves.load_settings()
+	_accept_immigrants = bool(saved_settings.get("accept_immigrants", true))
 	_auto_craft_enabled = bool(saved_settings.get("auto_craft_enabled",
 		_autonomy.auto_craft.get("enabled_default", true)))
 	var saved_by_resident = saved_settings.get("auto_craft_enabled_by_resident", {})
@@ -426,6 +431,14 @@ func _build_hud() -> void:
 	_resident_auto_craft_toggle.toggled.connect(
 		func(enabled: bool) -> void: set_resident_auto_craft_enabled("gard", enabled))
 	stack.add_child(_resident_auto_craft_toggle)
+	_accept_immigrants_toggle = CheckBox.new()
+	_accept_immigrants_toggle.name = "AcceptImmigrantsToggle"
+	_accept_immigrants_toggle.text = _mira.message(
+		"accept_immigrants_label", "新しい移民を受け入れる")
+	_accept_immigrants_toggle.tooltip_text = "外すと一人の道：移民の登場通知を出さず、進行中のシナリオはその段階で止まる"
+	_accept_immigrants_toggle.button_pressed = _accept_immigrants
+	_accept_immigrants_toggle.toggled.connect(set_accept_immigrants)
+	stack.add_child(_accept_immigrants_toggle)
 	var reserve_title := Label.new()
 	reserve_title.text = "取り置き（自動作成に使わない材料）"
 	_style_label(reserve_title, 13, Color("f5d9a0"))
@@ -1297,11 +1310,12 @@ func try_conversation(partner_name: String, partner_cell: Vector2i) -> bool:
 	return true
 
 
-# --- First immigrant Mira (appendix S, S.5 step 1) ---
-# Appearance at the beast-trail entrance, candidate panel, the
-# visit ("会いに行く") and delivery ("渡す") as ordinary queued
-# orders the resident walks to, and old-nail replenishment.
-# One-day stay / migration / resident are step 2 (S.3/S.4).
+# --- First immigrant Mira (appendix S) ---
+# Appearance, candidate panel, visit/delivery as walked orders,
+# old-nail replenishment (S.1/S.2), then the one-day stay with
+# axe sharpening, migration judgement and resident life (S.3/S.4).
+# While "accept immigrants" is off (the alone path) the scenario
+# freezes in place and no appearance notification is shown.
 
 ## Scenario state, stored in the save's immigrants section (S.5).
 ## The returned dictionary is the stored one; mutate it in place.
@@ -1352,28 +1366,98 @@ func _refresh_mira_presence() -> void:
 	var cart_fixed := str(state.get("state", "")) in [
 		"awaiting_one_day_stay", "one_day_stay",
 		"awaiting_migration", "resident"]
-	var center: Vector2 = area_view.tile_center(_mira.appearance_tile())
+	var state_id := str(state.get("state", ""))
+	if state_id in ["one_day_stay", "resident"]:
+		_mira_cell = _mira_base_cell()
+	else:
+		_mira_cell = _mira.appearance_tile()
+	var center: Vector2 = area_view.tile_center(_mira_cell)
 	for node in [_mira_node, _mini_mira_node]:
 		if not is_instance_valid(node):
 			continue
 		node.position = center
 		node.set("working_bubble", _mira.message("working_bubble", ""))
-		node.call("set_present", present, cart_fixed, present)
+		node.call("set_present", present, cart_fixed,
+			present and state_id != "resident",
+			state_id not in ["one_day_stay", "resident"])
 
 
 func _mira_at(local_position: Vector2) -> bool:
 	if not is_mira_present():
 		return false
-	var center: Vector2 = area_view.tile_center(_mira.appearance_tile())
+	var center: Vector2 = area_view.tile_center(_mira_cell)
 	return center.distance_to(local_position) <= 34.0
 
 
 ## Time-driven scenario events: stove completion polling (covers
 ## stoves placed before this state existed), appearance at 9:00
 ## with a one-time notification, and the morning old-nail check.
+func set_accept_immigrants(enabled: bool) -> void:
+	_accept_immigrants = enabled
+	if is_instance_valid(_accept_immigrants_toggle):
+		_accept_immigrants_toggle.set_pressed_no_signal(enabled)
+	var settings: Dictionary = _saves.load_settings()
+	settings["accept_immigrants"] = enabled
+	_saves.save_settings(settings)
+	if enabled:
+		check_mira_events()
+
+
+## Move-in-ready vacant house (S.4): a finished vacant_house with
+## a bed inside its footprint or directly beside it (indoor bed
+## placement inside a placed house arrives with the stage-4
+## interior work; beside the house counts until then). Returns
+## the house object id, or "" when none is ready. The house Mira
+## already lives in counts as hers.
+func ready_vacant_house_id() -> String:
+	var beds: Array = []
+	for object_data in area_view.get_object_snapshot():
+		if str(object_data.get("kind", "")) == "bed":
+			beds.append(object_data)
+	for object_data in area_view.get_object_snapshot():
+		if str(object_data.get("kind", "")) != "vacant_house":
+			continue
+		var anchor_data: Array = object_data.get("anchor", [0, 0])
+		var size_data: Array = object_data.get("footprint", [6, 5])
+		var anchor := Vector2i(int(anchor_data[0]), int(anchor_data[1]))
+		var size := Vector2i(int(size_data[0]), int(size_data[1]))
+		for bed in beds:
+			var bed_anchor: Array = bed.get("anchor", [0, 0])
+			var bed_size: Array = bed.get("footprint", [2, 1])
+			var bx := int(bed_anchor[0])
+			var by := int(bed_anchor[1])
+			if bx + int(bed_size[0]) >= anchor.x - 1 \
+					and bx <= anchor.x + size.x + 1 \
+					and by + int(bed_size[1]) >= anchor.y - 1 \
+					and by <= anchor.y + size.y + 1:
+				return str(object_data.get("id", ""))
+	return ""
+
+
+func mira_migration_check() -> Dictionary:
+	var residents := 2 if mira_state_id() == "resident" else 1
+	return _mira.migration_check(
+		not ready_vacant_house_id().is_empty(), _stove_present(),
+		int(_inventory.get("berries", 0)), residents)
+
+
+## Where Mira spends the stay / resident life: beside the fire,
+## stove or storage box, else beside the hut (S.3, appendix R.3).
+func _mira_base_cell() -> Vector2i:
+	var kinds: Array = _mira.stay.get("leisure_place_kinds",
+		["campfire", "stove", "storage_box"])
+	var cell := _cell_beside_kinds(kinds, _settler_cell())
+	if cell.x >= 0:
+		return cell
+	return _indoor_cell(_settler_cell()) \
+		if _indoor_cell(_settler_cell()).x >= 0 else _settler_cell()
+
+
 func check_mira_events() -> void:
 	if _stove_present():
 		_note_stove_completed()
+	if not _accept_immigrants and mira_state_id() != "resident":
+		return
 	var state := _mira_state()
 	if _mira.appearance_due(state, _clock.total_day_index,
 			_clock.minute_of_day):
@@ -1388,6 +1472,126 @@ func check_mira_events() -> void:
 		_refresh_mira_presence()
 		_refresh_mira_panel()
 	_check_mira_nail_replenishment()
+	_check_mira_stay_and_migration()
+	if mira_state_id() == "resident":
+		try_conversation(str(_mira.candidate.get("name", "ミラ")),
+			_mira_cell)
+
+
+## S.3/S.4: stay arrival and axe sharpening, the shared meal,
+## evening return or overnight stay, next-morning migration
+## judgement, and the invited arrival from awaiting_migration.
+func _check_mira_stay_and_migration() -> void:
+	var state := _mira_state()
+	var state_id := str(state.get("state", ""))
+	var today: int = _clock.total_day_index
+	var minute: int = _clock.minute_of_day
+	if _mira.stay_due(state, today, minute):
+		state["state"] = "one_day_stay"
+		state["stay_day"] = today
+		state["stay_ate"] = false
+		var sharpen_now := not bool(state.get("axe_sharpened", false))
+		if sharpen_now:
+			state["axe_sharpened"] = true
+		_refresh_mira_presence()
+		add_notification("info", _mira.message("stay_arrived",
+			"ミラが拠点へ来た。"))
+		if is_instance_valid(_mira_node):
+			_mira_node.call("show_bubble",
+				_mira.message("stay_bubble", "いい場所だね"))
+		if sharpen_now:
+			add_notification("info", _mira.message("axe_sharpened",
+				"ミラが斧を研いでくれた。"))
+			_refresh_inventory()
+		_refresh_mira_panel()
+		return
+	if state_id == "one_day_stay":
+		if not bool(state.get("stay_ate", false)) \
+				and minute >= int(_mira.stay.get("meal_minute", 720)):
+			state["stay_ate"] = true
+			if int(_inventory.get("berries", 0)) > 0:
+				_inventory["berries"] = int(_inventory["berries"]) - 1
+				_refresh_inventory()
+				if is_instance_valid(_mira_node):
+					_mira_node.call("show_bubble",
+						_mira.message("stay_meal_bubble", "一緒に食べよう"))
+		if today > int(state.get("stay_day", -1)) \
+				and minute >= int(_mira.migration.get("arrive_minute", 540)):
+			_judge_mira_migration()
+		elif minute >= int(_mira.stay.get("leave_minute", 1080)) \
+				and ready_vacant_house_id().is_empty():
+			# No house to stay in: back to the trail at 18:00,
+			# the stay still counts as complete (S.3).
+			state["state"] = "awaiting_migration"
+			_refresh_mira_presence()
+			add_notification("info", _mira.message(
+				"stay_leave_no_house", "ミラは獣道へ帰った。"))
+			_refresh_mira_panel()
+		return
+	if state_id == "awaiting_migration" \
+			and int(state.get("invite_day", -1)) >= 0 \
+			and today >= int(state["invite_day"]) \
+			and minute >= int(_mira.migration.get("arrive_minute", 540)):
+		state["invite_day"] = -1
+		_judge_mira_migration()
+
+
+## Migration judgement shared by the stay's next morning and the
+## invited arrival: ready -> resident, missing -> back to the
+## trail as awaiting_migration with one line about what is short.
+func _judge_mira_migration() -> void:
+	var check := mira_migration_check()
+	var state := _mira_state()
+	if bool(check.get("ready", false)):
+		state["state"] = "resident"
+		state["resident_day"] = _clock.total_day_index
+		state["vacant_house_id"] = ready_vacant_house_id()
+		_resident_auto_craft["mira"] = bool(
+			_resident_auto_craft.get("mira", true))
+		_refresh_mira_presence()
+		add_notification(
+			str(_mira.migration.get("notification_kind", "important")),
+			str(_mira.migration.get("notification_text",
+				"ミラが移り住んだ")))
+		if bool(check.get("food_warning", false)):
+			add_notification("info", _mira.message(
+				"migration_food_warning", "食料が少し心配だ。"))
+		settler.show_bubble(_mira.message("welcome_bubble",
+			"今夜は歓迎の夕食だ"))
+		if is_instance_valid(_mira_node):
+			_mira_node.call("show_bubble",
+				_mira.message("resident_bubble", "ここが私の家か"))
+		_refresh_mira_panel()
+		autosave_now("mira_resident")
+		return
+	state["state"] = "awaiting_migration"
+	var missing: Array = check.get("missing", [])
+	var line := _mira.message("migration_missing_house",
+		"住む家がまだないみたい。") if missing.has("house") \
+		else _mira.message("migration_missing_stove",
+			"かまどがあれば暮らせる。")
+	add_notification("info", line)
+	_refresh_mira_presence()
+	_refresh_mira_panel()
+
+
+## Panel button from awaiting_migration (S.4): she comes at
+## 9:00 tomorrow and the judgement runs again. The request and
+## stay are not repeated.
+func order_mira_invite() -> bool:
+	var state := _mira_state()
+	if str(state.get("state", "")) != "awaiting_migration":
+		return false
+	if not bool(mira_migration_check().get("ready", false)):
+		_status_label.text = _mira.message("invite_not_ready",
+			"まだ条件が揃っていない。")
+		_refresh_mira_panel()
+		return false
+	_mira_state()["invite_day"] = _clock.total_day_index + 1
+	_status_label.text = _mira.message("invite_ordered",
+		"明日、ミラが来る。")
+	_refresh_mira_panel()
+	return true
 
 
 ## S.2: while the request is open, if inventory + unharvested old
@@ -1578,6 +1782,7 @@ func _complete_mira_action() -> void:
 					str(item_id), 0)) - int(
 					_mira.request_items()[item_id])
 			state["state"] = "awaiting_one_day_stay"
+			state["request_done_day"] = _clock.total_day_index
 			settler.show_bubble(_mira.message("deliver_gard",
 				"材料を持ってきたよ"))
 			if is_instance_valid(_mira_node):
@@ -1705,12 +1910,32 @@ func _refresh_mira_panel() -> void:
 						% str(row["name"]),
 					order_mira_material.bind(str(row["item_id"])),
 					already)
+	if state_id in ["one_day_stay", "awaiting_migration", "resident"]:
+		var check := mira_migration_check()
+		var house_line := _mira.message("house_ready", "空き家：あり") \
+			if not ready_vacant_house_id().is_empty() \
+			else _mira.message("house_missing", "空き家：まだない")
+		var stove_line := _mira.message("stove_ready", "かまど：あり") \
+			if _stove_present() \
+			else _mira.message("stove_missing", "かまど：まだない")
+		for line in [house_line, stove_line]:
+			lines.append(line)
+			_mira_panel_label(line, 13)
+		if bool(check.get("food_warning", false)) and state_id != "resident":
+			var food_line := _mira.message("food_warning", "食料の注意")
+			lines.append(food_line)
+			_mira_panel_label(food_line, 13, Color("f0c8a0"))
 	if not pending.is_empty():
 		_mira_panel_button(_mira.message("cancel_order_button",
 			"指示を取り消す"), cancel_mira_order)
 	elif state_id == "awaiting_meeting":
 		_mira_panel_button(_mira.message("visit_button", "会いに行く"),
 			order_mira_visit)
+	elif state_id == "awaiting_migration":
+		_mira_panel_button(_mira.message("invite_button", "迎えに行く"),
+			order_mira_invite,
+			not bool(mira_migration_check().get("ready", false))
+				or int(state.get("invite_day", -1)) >= 0)
 	elif state_id == "request":
 		_mira_panel_button(_mira.message("deliver_button", "渡す"),
 			order_mira_delivery,
@@ -3031,11 +3256,16 @@ func _on_settler_arrived() -> void:
 	_status_label.text = "%sを1個集めた。残り%d個。" % [result.get("name", "素材"), result.get("remaining", 0)]
 
 func _refresh_inventory() -> void:
-	_inventory_label.text = "在庫　木材 %d　枝 %d　石 %d\n　　　草 %d　粘土 %d　木の実 %d\n　　　板材 %d　松明 %d　古い釘 %d" % [
+	_inventory_label.text = "在庫　木材 %d　枝 %d　石 %d\n　　　草 %d　粘土 %d　木の実 %d\n　　　板材 %d　石材 %d　松明 %d　古い釘 %d" % [
 		_inventory["wood"], _inventory["branch"], _inventory["stone"],
 		_inventory["grass"], _inventory["clay"], _inventory["berries"], _inventory["plank"],
+		int(_inventory.get("stone_material", 0)),
 		int(_inventory.get("torch", 0)), int(_inventory.get("old_nail", 0))
 	]
+	if bool(_mira_state().get("axe_sharpened", false)):
+		_inventory_label.text += "\n" + str(_mira.stay.get(
+			"axe_name_sharpened", "ガルドの斧（研いだ）")) \
+			+ "　伐採速度×%.1f" % _mira.axe_speed_multiplier(_mira_state())
 	_refresh_goal_card(false)
 	_refresh_mira_panel()
 

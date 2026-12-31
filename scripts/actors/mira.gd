@@ -9,6 +9,7 @@ const MIRA_CELL := Vector2(48, 64)
 var present: bool = false
 var cart_fixed: bool = false
 var show_marker: bool = true
+var show_cart: bool = true
 var working_bubble: String = ""
 var _bubble_text: String = ""
 var _bubble_remaining: float = 0.0
@@ -16,10 +17,12 @@ var _work_time: float = 0.0
 var _bubble_cooldown: float = 20.0
 
 
-func set_present(value: bool, fixed: bool, marker: bool) -> void:
+func set_present(value: bool, fixed: bool, marker: bool,
+		cart: bool = true) -> void:
 	present = value
 	cart_fixed = fixed
 	show_marker = marker
+	show_cart = cart
 	visible = value
 	queue_redraw()
 
@@ -55,7 +58,8 @@ func _process(delta: float) -> void:
 func _draw() -> void:
 	if not present:
 		return
-	_draw_cart()
+	if show_cart:
+		_draw_cart()
 	# 影
 	var shadow := PackedVector2Array()
 	for i in range(18):

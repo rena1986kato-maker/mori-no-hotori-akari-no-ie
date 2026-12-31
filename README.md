@@ -151,3 +151,5 @@ the request is open. Her state is saved in the immigrants section
 (old saves read as not appeared) and meeting / request completion
 autosave. The one-day stay, axe sharpening and migration (S.3/S.4)
 come in step 2.
+
+The first immigrant Mira's scenario (spec appendix S) is complete: she appears at the beast-trail entrance, asks for wood x3 and old nails x3, stays one day at the base (sharpening the shared axe to felling speed x1.2), and moves in once a vacant house with a bed and a stove are ready (`data/mira.json`, `tests/test_mira_scenario.gd`, spec v1.26 in `docs/`). Turning off "accept immigrants" freezes the scenario for the alone path.

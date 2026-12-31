@@ -281,6 +281,81 @@ func _run() -> void:
 	_check(str(main2.get_mira_state()["pending_phase"]) == "walking",
 		"visit walking next morning")
 
+	# --- S.5 step 2: stay, axe, migration, resident (main) ---
+	var check: Dictionary = mira.migration_check(true, true, 0, 1)
+	_check(bool(check["ready"]) and bool(check["food_warning"]),
+		"food shortage warns but never blocks migration")
+	check = mira.migration_check(false, false, 99, 1)
+	_check(not bool(check["ready"])
+		and (check["missing"] as Array).size() == 2,
+		"house and stove are both required")
+	_check(mira.axe_speed_multiplier({"axe_sharpened": true}) == 1.2,
+		"sharpened axe felling speed x1.2")
+	_check(mira.axe_speed_multiplier({}) == 1.0,
+		"unsharpened axe speed x1.0")
+
+	main._mira_state()["state"] = "awaiting_one_day_stay"
+	main._mira_state()["request_done_day"] = 2
+	main._inventory["berries"] = 2
+	main._clock.total_day_index = 3
+	main._clock.day_of_season = 4
+	main._clock.minute_of_day = 539
+	main.check_mira_events()
+	_check(main.mira_state_id() == "awaiting_one_day_stay",
+		"stay does not start before 9:00")
+	main._clock.minute_of_day = 540
+	main.check_mira_events()
+	_check(main.mira_state_id() == "one_day_stay",
+		"one-day stay starts next morning 9:00")
+	_check(bool(main.get_mira_state()["axe_sharpened"]),
+		"axe sharpened during the stay")
+	main._clock.minute_of_day = 720
+	main.check_mira_events()
+	_check(int(main._inventory["berries"]) == 1,
+		"shared meal consumes one food")
+	main._clock.minute_of_day = 1080
+	main.check_mira_events()
+	_check(main.mira_state_id() == "awaiting_migration",
+		"no house: evening return, stay complete, awaiting migration")
+	_check(not main.order_mira_invite(),
+		"invite blocked while conditions are missing")
+	_check(area.place_object(main._crafting.get_recipe("bed"),
+		Vector2i(39, 28)), "bed placed inside the hut")
+	_check(area.place_object(
+		main._crafting.get_recipe("vacant_house"), Vector2i(42, 27)),
+		"vacant house placed beside the bed")
+	_check(not main.ready_vacant_house_id().is_empty(),
+		"house with a bed beside it is move-in ready")
+	main.open_mira_panel()
+	_check(main.mira_panel_text().contains("入居可能な空き家：あり"),
+		"panel shows migration conditions")
+	_check(main.order_mira_invite(), "invite accepted when ready")
+	main._clock.total_day_index = 4
+	main._clock.day_of_season = 5
+	main._clock.minute_of_day = 540
+	main.check_mira_events()
+	_check(main.mira_state_id() == "resident",
+		"Mira moves in the morning after the invite")
+	_check(_notification_count(main, "ミラが移り住んだ") == 1,
+		"migration notification shown")
+	_check(str(main.snapshot_world()["immigrants"]["mira"]["state"])
+		== "resident", "resident state rides in the save")
+	_check(not str(main.get_mira_state()["vacant_house_id"]).is_empty(),
+		"her house id is recorded")
+
+	# Alone path: scenario freezes, no appearance, then resumes.
+	main2.set_accept_immigrants(false)
+	main2._mira_state()["state"] = "not_appeared"
+	main2._mira_state()["appearance_notified"] = false
+	main2._clock.total_day_index = 10
+	main2._clock.minute_of_day = 600
+	main2.check_mira_events()
+	_check(main2.mira_state_id() == "not_appeared",
+		"alone path: no appearance while immigrants are off")
+	main2.set_accept_immigrants(true)
+	_check(main2.mira_state_id() == "awaiting_meeting",
+		"turning immigrants back on resumes the scenario")
+
 	main2.queue_free()
 	main.queue_free()
 	await process_frame

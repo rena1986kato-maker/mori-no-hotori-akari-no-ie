@@ -43,7 +43,28 @@
     "visit_button": "会いに行く",
     "visit_ordered": "ミラに会いに行く指示を予約した。ガルドが獣道の入口へ歩く。",
     "visit_waiting_evening": "ミラに会いに行く指示を予約した。夕方なので、明日向かう。",
-    "working_bubble": "車輪が…あと少し"
+    "working_bubble": "車輪が…あと少し",
+    "stay_arrived": "ミラが拠点へ来た。今日は一日、ここで過ごすようだ。",
+    "stay_bubble": "いい場所だね",
+    "axe_sharpened_bubble": "斧、研いでおいたよ",
+    "axe_sharpened": "ミラがガルドの斧を研いでくれた。伐採速度×1.2になった。",
+    "stay_meal_bubble": "一緒に食べよう",
+    "stay_leave_bubble": "また来るね",
+    "stay_leave_no_house": "ミラは夕方、獣道へ帰った。空き家ができたら迎えられる。",
+    "migration_missing_house": "住む家がまだないみたい。空き家ができたら、また来るね",
+    "migration_missing_stove": "かまどがあれば、暮らしていけそう",
+    "migration_food_warning": "食料が少し心配だけど、移住は止めない",
+    "invite_button": "迎えに行く",
+    "invite_ordered": "明日9:00、ミラが拠点へ来る。",
+    "invite_not_ready": "まだ条件が揃っていない。空き家（ベッド付き）とかまどが要る。",
+    "welcome_bubble": "今夜は歓迎の夕食だ",
+    "resident_bubble": "ここが私の家か",
+    "accept_immigrants_label": "新しい移民を受け入れる（一人の道では外す）",
+    "house_ready": "入居可能な空き家：あり",
+    "house_missing": "入居可能な空き家：まだない（完成＋ベッド）",
+    "stove_ready": "かまど：あり",
+    "stove_missing": "かまど：まだない",
+    "food_warning": "注意：食料が住人数×3個より少ない（移住は止めない）"
   },
   "next_operations": {
     "awaiting_meeting": "「会いに行く」で獣道の入口へ向かう",
@@ -54,7 +75,7 @@
     "request": "材料を集めて「渡す」",
     "resident": "住人として暮らしている"
   },
-  "note": "最初の移民ミラのシナリオ（付録S）の正本。登場条件・お願いの数量・文面はここに置き、付録Hの数量・判定（木材×3＋古い釘×3、自動消費しない、期限・失敗なし）は変えない。一日滞在・移住判定・住人化はS.5の2（拡充）で接続する。",
+  "note": "最初の移民ミラのシナリオ（付録S）の正本。登場・お願い・一日滞在・移住判定・住人化の数値と文面はここに置く。付録Hの数量・判定（木材×3＋古い釘×3、自動消費しない、期限・失敗なし、食料は注意表示のみ）は変えない。",
   "old_nails": {
     "initial_count": 6,
     "item_id": "old_nail",
@@ -73,7 +94,7 @@
       "wood": 3
     }
   },
-  "spec_version": "1.24",
+  "spec_version": "1.26",
   "state_labels": {
     "awaiting_meeting": "出会い待ち",
     "awaiting_migration": "移住待ち",
@@ -91,5 +112,27 @@
     "one_day_stay",
     "awaiting_migration",
     "resident"
-  ]
+  ],
+  "stay": {
+    "arrive_minute": 540,
+    "leave_minute": 1080,
+    "meal_minute": 720,
+    "axe_speed_multiplier": 1.2,
+    "axe_name_sharpened": "ガルドの斧（研いだ）",
+    "leisure_place_kinds": [
+      "campfire",
+      "stove",
+      "storage_box"
+    ]
+  },
+  "migration": {
+    "arrive_minute": 540,
+    "food_per_resident": 3,
+    "required": [
+      "vacant_house_with_bed",
+      "stove"
+    ],
+    "notification_kind": "important",
+    "notification_text": "ミラが移り住んだ"
+  }
 }

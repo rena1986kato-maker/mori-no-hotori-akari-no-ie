@@ -8,6 +8,8 @@ const BUILDING_PATH := "res://data/initial_buildings.json"
 const RESOURCE_MARKER_SCRIPT := preload("res://scripts/world/resource_marker.gd")
 const PLACEABLE_MARKER_SCRIPT := preload("res://scripts/world/placeable_marker.gd")
 const PREVIEW_SCRIPT := preload("res://scripts/world/placement_preview.gd")
+const GHOST_MARKER_SCRIPT := preload("res://scripts/world/ghost_marker.gd")
+const ConstructionSystem = preload("res://scripts/construction/construction_system.gd")
 const AMBIENT_SCRIPT := preload("res://scripts/world/ambient_overlay.gd")
 
 var tile_size: int = 32
@@ -24,6 +26,11 @@ var _objects: Array[Dictionary] = []
 var _markers: Dictionary = {}
 var _object_layer: Node2D
 var _preview: Node2D
+# Blueprint ghosts (appendix Q): mirrored from the main controller
+# for drawing, reserved tiles and walkability.
+var _ghosts: Array[Dictionary] = []
+var _ghost_layer: Node2D
+var _construction = ConstructionSystem.new()
 
 # 地面テクスチャの色調（暗い色 → 明るい色）。タイルごとに手続き生成する。
 const TILE_PALETTES := {
@@ -45,7 +52,9 @@ func _ready() -> void:
 	_build_navigation()
 	_build_resource_markers()
 	_build_object_markers()
+	_build_ghost_layer()
 	_build_placement_preview()
+	_construction.load_config()
 
 func _load_layout() -> void:
 	var file := FileAccess.open(LAYOUT_PATH, FileAccess.READ)
@@ -332,7 +341,18 @@ func is_tile_walkable(cell: Vector2i) -> bool:
 		return false
 	if _blocked_resource_cells.has(cell) or _building_blocks(cell):
 		return false
+	if _ghost_blocks(cell):
+		return false
 	return true
+
+
+func _ghost_blocks(cell: Vector2i) -> bool:
+	for ghost in _ghosts:
+		if str(ghost.get("kind", "")) == "repair":
+			continue
+		if cell in ConstructionSystem.footprint_cells(ghost):
+			return true
+	return false
 
 func is_indoor(cell: Vector2i) -> bool:
 	for building in _buildings:
@@ -484,35 +504,71 @@ func repair_roof(building_id: String) -> bool:
 			return true
 	return false
 
-func can_place_object(recipe: Dictionary, anchor: Vector2i) -> bool:
+## Why a blueprint cannot go here, as one short line (Q.1), or ""
+## when it can. Reserved tiles of existing ghosts (footprint plus
+## work tile) reject overlaps; `ignore_ghost_id` lets a finishing
+## ghost complete on its own reserved tiles.
+func placement_reason(recipe: Dictionary, anchor: Vector2i, ignore_ghost_id: String = "") -> String:
 	var size_data: Array = recipe.get("footprint", [])
 	if size_data.size() != 2:
-		return false
+		return _construction.message("reason_occupied", "そこにはもう何かある。")
 	var size := Vector2i(int(size_data[0]), int(size_data[1]))
 	if size.x <= 0 or size.y <= 0:
-		return false
+		return _construction.message("reason_occupied", "そこにはもう何かある。")
+	var kind := str(recipe.get("object_kind", ""))
+	var work_tile := Vector2i(-1, -1)
+	if kind in _construction.work_tile_kinds:
+		work_tile = Vector2i(anchor.x + floori(float(size.x) / 2.0), anchor.y + size.y)
 	for y in range(anchor.y, anchor.y + size.y):
 		for x in range(anchor.x, anchor.x + size.x):
 			var cell := Vector2i(x, y)
-			if not is_tile_in_bounds(cell) or not _base_tile_walkable(cell):
-				return false
-			if _resource_cells.has(cell) or _building_blocks(cell):
-				return false
+			if not is_tile_in_bounds(cell):
+				return _construction.message("reason_out_of_bounds", "そこは世界の外だ。")
+			var tile_type: String = _tile_types[cell.y * map_width + cell.x]
+			if tile_type == "river":
+				return _construction.message("reason_water", "水の上には置けない。")
+			if tile_type == "rock":
+				return _construction.message("reason_rock", "岩の上には置けない。")
+			if _reserved_by_ghost(cell, ignore_ghost_id):
+				return _construction.message("reason_reserved", "予約タイルと重なる。別の場所を選ぶ。")
+			if _resource_cells.has(cell):
+				return _construction.message("reason_resource", "素材のある場所には置けない。")
+			if _building_blocks(cell):
+				return _construction.message("reason_occupied", "そこにはもう何かある。")
 			if bool(recipe.get("requires_indoors", false)) and not is_indoor(cell):
-				return false
-	var kind := str(recipe.get("object_kind", ""))
-	if kind in ["campfire", "stove", "storage_box"]:
-		var door_cell := Vector2i(anchor.x + floori(float(size.x) / 2.0), anchor.y + size.y)
-		if not is_tile_walkable(door_cell):
-			return false
-	return true
+				return _construction.message("reason_indoors", "それは室内に置くものだ。")
+	if work_tile.x >= 0:
+		if _reserved_by_ghost(work_tile, ignore_ghost_id):
+			return _construction.message("reason_reserved", "予約タイルと重なる。別の場所を選ぶ。")
+		if not is_tile_walkable(work_tile):
+			return _construction.message("reason_entrance_blocked", "入口がふさがる。南側に立つ場所を空ける。")
+	return ""
 
-func place_object(recipe: Dictionary, anchor: Vector2i) -> bool:
-	if not can_place_object(recipe, anchor):
+
+func _reserved_by_ghost(cell: Vector2i, ignore_ghost_id: String) -> bool:
+	for ghost in _ghosts:
+		if str(ghost.get("id", "")) == ignore_ghost_id:
+			continue
+		if cell in ConstructionSystem.reserved_cells(ghost):
+			return true
+	return false
+
+
+func can_place_object(recipe: Dictionary, anchor: Vector2i, ignore_ghost_id: String = "") -> bool:
+	return placement_reason(recipe, anchor, ignore_ghost_id).is_empty()
+
+
+func place_object(recipe: Dictionary, anchor: Vector2i, ignore_ghost_id: String = "") -> bool:
+	if not can_place_object(recipe, anchor, ignore_ghost_id):
 		return false
 	var size_data: Array = recipe["footprint"]
+	var next_number := 1
+	for object_data in _objects:
+		var existing_id := str(object_data.get("id", ""))
+		if existing_id.begins_with("placed_"):
+			next_number = maxi(next_number, int(existing_id.trim_prefix("placed_")) + 1)
 	var object_data := {
-		"id": "placed_%d" % (_objects.size() + 1),
+		"id": "placed_%d" % next_number,
 		"kind": str(recipe.get("object_kind", "")),
 		"name": str(recipe.get("name", "")),
 		"anchor": [anchor.x, anchor.y],
@@ -527,6 +583,62 @@ func place_object(recipe: Dictionary, anchor: Vector2i) -> bool:
 			_astar.set_point_solid(Vector2i(x, y), true)
 	state_changed.emit()
 	return true
+
+
+# --- Blueprint ghosts (appendix Q) ---
+
+func _build_ghost_layer() -> void:
+	var layer := Node2D.new()
+	layer.name = "GhostMarkers"
+	layer.z_index = 2
+	add_child(layer)
+	_ghost_layer = layer
+
+
+## Mirror the controller's ghosts for drawing and walkability.
+func set_ghosts(ghosts: Array) -> void:
+	_ghosts.clear()
+	for ghost in ghosts:
+		if ghost is Dictionary:
+			_ghosts.append(ghost)
+	if is_instance_valid(_ghost_layer):
+		for child in _ghost_layer.get_children():
+			_ghost_layer.remove_child(child)
+			child.free()
+		for ghost in _ghosts:
+			var marker := Node2D.new()
+			marker.name = str(ghost.get("id", "Ghost"))
+			marker.set_script(GHOST_MARKER_SCRIPT)
+			var anchor: Array = ghost.get("anchor", [0, 0])
+			marker.position = Vector2(int(anchor[0]), int(anchor[1])) * tile_size
+			marker.configure(ghost, tile_size)
+			_ghost_layer.add_child(marker)
+	_build_navigation()
+
+
+## Redraw ghost progress without rebuilding markers or navigation.
+func refresh_ghosts() -> void:
+	if not is_instance_valid(_ghost_layer):
+		return
+	for child in _ghost_layer.get_children():
+		child.refresh()
+
+
+func get_ghost_snapshot() -> Array[Dictionary]:
+	return _ghosts.duplicate(true)
+
+
+## The placeable ghost whose footprint covers a local position, for
+## click-to-select (Q.4). Repair ghosts are selected when placed.
+func get_ghost_at(local_position: Vector2) -> Dictionary:
+	var cell := world_to_tile(local_position)
+	for ghost in _ghosts:
+		if str(ghost.get("kind", "")) == "repair":
+			continue
+		if cell in ConstructionSystem.footprint_cells(ghost):
+			return ghost
+	return {}
+
 
 func show_placement_preview(anchor: Vector2i, recipe: Dictionary) -> void:
 	if _preview == null or recipe.get("footprint", []).size() != 2:
@@ -655,7 +767,7 @@ func sync_state_from(source: Node2D) -> void:
 	_objects = source.get_object_snapshot()
 	for object_data in _objects:
 		_add_object_marker(_object_layer, object_data)
-	_build_navigation()
+	set_ghosts(source.get_ghost_snapshot())
 
 func advance_day(day_index: int) -> void:
 	var did_respawn := false

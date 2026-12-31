@@ -10,6 +10,7 @@ const TitleScreenScript = preload("res://scripts/ui/title_screen.gd")
 const NotificationListScript = preload("res://scripts/ui/notification_list.gd")
 const GoalTrackerScript = preload("res://scripts/ui/goal_tracker.gd")
 const RangeSelectionScript = preload("res://scripts/world/range_selection.gd")
+const ConstructionSystemScript = preload("res://scripts/construction/construction_system.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -56,6 +57,13 @@ var _harvest_orders: Array[Dictionary] = []
 var _next_harvest_order_id: int = 1
 var _pending_placement_recipe_id: String = ""
 var _pending_placement_anchor: Vector2i = Vector2i(-1, -1)
+# Blueprint ghosts (appendix Q): placed in order, carried to, built,
+# and only then turned into real objects. Materials already carried
+# sit in each ghost's "delivered" pile, out of the inventory.
+var _construction = ConstructionSystemScript.new()
+var _ghosts: Array[Dictionary] = []
+var _next_ghost_sequence: int = 1
+var _selected_ghost_id: String = ""
 var _selected_recipe_id: String = ""
 var _crafting = CraftingSystem.new()
 var _clock = WorldClockScript.new()
@@ -140,6 +148,7 @@ func _load_simulation_config() -> void:
 			_range_min_drag_pixels = float(orders_data.get("range_drag", {}).get("min_drag_pixels", 12))
 	_fast_forward_multiplier = float(data.get("clock", {}).get("fast_forward_multiplier", 3.0))
 	_crafting.load_catalog()
+	_construction.load_config()
 
 func _build_world_views() -> void:
 	_main_camera = Camera2D.new()
@@ -719,6 +728,14 @@ func _process(delta: float) -> void:
 		_needs.advance(advanced_minutes, absolute_start_minute, settler.is_moving, sheltered, near_fire)
 	if _game_started:
 		_handle_autonomous_action()
+		# Construction (Q.2/Q.3): the resident carries and builds
+		# when no harvest order or escape move claims them; sleep
+		# interrupts and progress is kept.
+		if advanced_minutes > 0 and not _needs.sleeping \
+				and _harvest_orders.is_empty() \
+				and _pending_placement_recipe_id.is_empty():
+			advance_construction(advanced_minutes)
+			_send_settler_to_construction()
 	_update_camera_targets()
 	_update_daylight()
 	_ui_refresh_remaining -= delta
@@ -893,14 +910,18 @@ func _on_recipe_pressed(recipe_id: String) -> void:
 		_refresh_inventory()
 		_status_label.text = "%sを作った。" % recipe.get("name", "中間材")
 		return
-	if not _crafting.can_afford(recipe_id, _inventory):
-		_notify_recipe_shortage(recipe_id)
-		return
 	_selected_recipe_id = recipe_id
+	_selected_ghost_id = ""
 	if str(recipe.get("kind", "")) == "repair":
-		_status_label.text = "修理する猟師小屋をクリックする。Escで取り消せる。"
+		_status_label.text = "修理する猟師小屋をクリックする。材料が足りなくても設計図は置ける。Escで取り消せる。"
 		return
-	_status_label.text = "緑の場所に設置できる。置きたい場所をクリックする。Escで取り消せる。"
+	if not _crafting.can_afford(recipe_id, _inventory):
+		# Shortage notice with gathering buttons (P.3), but the
+		# blueprint can still be placed and will wait (Q.1).
+		_notify_recipe_shortage(recipe_id)
+		_status_label.text = "材料が足りなくても設計図を置ける。置きたい場所をクリックする。Escで取り消せる。"
+	else:
+		_status_label.text = "緑の場所に設計図を置ける。置きたい場所をクリックする。Escで取り消せる。"
 	_update_placement_preview(area_view.get_global_mouse_position())
 
 func _missing_text(recipe_id: String) -> String:
@@ -985,6 +1006,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			_cancel_range_drag()
 			_status_label.text = "範囲指定を取り消した。"
 			return
+		if _selected_recipe_id.is_empty() and not _selected_ghost_id.is_empty():
+			cancel_ghost(_selected_ghost_id)
+			return
 		_selected_recipe_id = ""
 		_pending_placement_recipe_id = ""
 		_pending_placement_anchor = Vector2i(-1, -1)
@@ -1029,6 +1053,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		_confirm_range_drag(drag_start, local_click)
 		return
 	if not _pending_placement_recipe_id.is_empty():
+		return
+	var clicked_ghost: Dictionary = area_view.get_ghost_at(local_click)
+	if not clicked_ghost.is_empty():
+		_selected_ghost_id = str(clicked_ghost.get("id", ""))
+		_status_label.text = _construction.message("ghost_selected",
+			"%sの設計図。Escを押すと取り消して、運んだ材料は全量戻る。") % clicked_ghost.get("name", "建物")
 		return
 	var resource: Dictionary = area_view.get_resource_at(local_click)
 	if not resource.is_empty():
@@ -1158,21 +1188,25 @@ func _handle_recipe_click(local_click: Vector2) -> void:
 			_status_label.text = "屋根はもう修理済みだ。"
 			_clear_selected_recipe()
 			return
-		if not _crafting.try_spend(_selected_recipe_id, _inventory):
-			_notify_recipe_shortage(_selected_recipe_id)
-			return
-		area_view.repair_roof(str(building.get("id", "")))
-		_refresh_inventory()
-		_status_label.text = "猟師小屋の屋根を修理した。"
-		add_notification("info", "猟師小屋の屋根を修理した。")
-		_clear_selected_recipe()
+		for ghost in _ghosts:
+			if str(ghost.get("kind", "")) == "repair" \
+					and str(ghost.get("target_id", "")) == str(recipe.get("target_id", "")):
+				_selected_ghost_id = str(ghost.get("id", ""))
+				_status_label.text = _construction.message("repair_already_planned",
+					"屋根修理はもう設計図がある。材料が揃うのを待とう。")
+				_clear_selected_recipe()
+				return
+		var anchor_data: Array = building.get("anchor", [0, 0])
+		var size_data: Array = building.get("footprint", [1, 1])
+		_place_ghost(_selected_recipe_id,
+			Vector2i(int(anchor_data[0]), int(anchor_data[1])),
+			Vector2i(int(size_data[0]), int(size_data[1])))
 		return
 	var anchor: Vector2i = area_view.world_to_tile(local_click)
-	if not area_view.can_place_object(recipe, anchor):
-		_status_label.text = "そこには置けない。赤い場所を避けて設置先を選ぶ。"
-		return
-	if not _crafting.can_afford(_selected_recipe_id, _inventory):
-		_notify_recipe_shortage(_selected_recipe_id)
+	var reason: String = area_view.placement_reason(recipe, anchor)
+	if not reason.is_empty():
+		# One-line reason only; no penalty for trying (Q.1).
+		_status_label.text = reason
 		return
 	var settler_cell: Vector2i = area_view.world_to_tile(area_view.to_local(settler.global_position))
 	if _tile_in_placement_footprint(recipe, anchor, settler_cell):
@@ -1186,15 +1220,195 @@ func _handle_recipe_click(local_click: Vector2) -> void:
 		_status_label.text = "建築場所を空けるため、ガルドが近くへ移動している。"
 		_clear_selected_recipe()
 		return
-	if not _crafting.try_spend(_selected_recipe_id, _inventory):
-		_notify_recipe_shortage(_selected_recipe_id)
-		return
-	if not area_view.place_object(recipe, anchor):
-		_status_label.text = "配置できなかった。材料は消費していない。"
-		return
-	_refresh_inventory()
-	_status_label.text = "%sを設置した。" % recipe.get("name", "建物")
+	_place_ghost(_selected_recipe_id, anchor)
+
+
+## Place a blueprint ghost (Q.1). It stands even when materials are
+## short; the shortage notice offers gathering buttons (P.3) and
+## carrying starts on its own once stock arrives (Q.2).
+func _place_ghost(recipe_id: String, anchor: Vector2i, footprint: Vector2i = Vector2i.ZERO) -> Dictionary:
+	var recipe: Dictionary = _crafting.get_recipe(recipe_id)
+	if recipe.is_empty():
+		return {}
+	if footprint == Vector2i.ZERO:
+		var size_data: Array = recipe.get("footprint", [1, 1])
+		footprint = Vector2i(int(size_data[0]), int(size_data[1]))
+	var ghost: Dictionary = _construction.make_ghost(recipe, anchor, footprint, _next_ghost_sequence)
+	_next_ghost_sequence += 1
+	_ghosts.append(ghost)
+	_selected_ghost_id = str(ghost.get("id", ""))
+	area_view.set_ghosts(_ghosts)
+	if is_instance_valid(_mini_area):
+		_mini_area.sync_state_from(area_view)
 	_clear_selected_recipe()
+	var missing := _ghost_missing_materials(ghost)
+	if missing.is_empty():
+		_status_label.text = _construction.message("ghost_placed",
+			"%sの設計図を置いた。材料が揃えば運んで作り始める。") % ghost.get("name", "建物")
+		if str(ghost.get("kind", "")) == "repair":
+			_status_label.text = _construction.message("repair_ghost_placed",
+				"屋根修理の設計図を置いた。材料が揃えば修理を始める。")
+	else:
+		_status_label.text = _construction.message("ghost_placed_shortage",
+			"%sの設計図を置いた。材料が足りない分は、揃うまでそのまま待つ。") % ghost.get("name", "建物")
+		_notify_ghost_shortage(ghost, missing)
+	return ghost
+
+
+## Materials a ghost still needs beyond delivered + inventory.
+func _ghost_missing_materials(ghost: Dictionary) -> Dictionary:
+	var missing: Dictionary = {}
+	for item_id in ConstructionSystemScript.remaining_materials(ghost):
+		var deficit := int(ConstructionSystemScript.remaining_materials(ghost)[item_id]) \
+			- int(_inventory.get(item_id, 0))
+		if deficit > 0:
+			missing[item_id] = deficit
+	return missing
+
+
+func _notify_ghost_shortage(ghost: Dictionary, missing: Dictionary) -> void:
+	var item_names := {
+		"wood": "木材", "branch": "枝", "stone": "石", "grass": "草",
+		"clay": "粘土", "plank": "板材", "berries": "木の実"
+	}
+	var parts: PackedStringArray = []
+	var actions: Array = []
+	for item_id in missing:
+		parts.append("%s %d" % [item_names.get(str(item_id), str(item_id)), int(missing[item_id])])
+		var harvest_item := "wood" if str(item_id) == "plank" else str(item_id)
+		if area_view.get_available_resource_ids(harvest_item).is_empty():
+			continue
+		actions.append({
+			"item_id": harvest_item,
+			"name": item_names.get(harvest_item, harvest_item),
+			"deficit": int(missing[item_id]),
+		})
+	add_notification("shortage",
+		"%sの材料が足りない: %s" % [ghost.get("name", "建物"), "、".join(parts)], actions)
+
+
+func get_ghost_snapshots() -> Array[Dictionary]:
+	return _ghosts.duplicate(true)
+
+
+## Cancel a blueprint; carried materials return in full (Q.4) and
+## the reserved tiles are freed at once.
+func cancel_ghost(ghost_id: String) -> bool:
+	for index in range(_ghosts.size()):
+		if str(_ghosts[index].get("id", "")) != ghost_id:
+			continue
+		var ghost: Dictionary = _ghosts[index]
+		_construction.cancel_refund(ghost, _inventory)
+		_ghosts.remove_at(index)
+		if _selected_ghost_id == ghost_id:
+			_selected_ghost_id = ""
+		area_view.set_ghosts(_ghosts)
+		if is_instance_valid(_mini_area):
+			_mini_area.sync_state_from(area_view)
+		_refresh_inventory()
+		_status_label.text = _construction.message("ghost_cancelled",
+			"%sの設計図を取り消した。運んだ材料は全量戻った。") % ghost.get("name", "建物")
+		return true
+	return false
+
+
+## Advance construction by game minutes (Q.2/Q.3). Ghosts are worked
+## in placed order; one waiting for materials does not stop the
+## others. Completion is the first moment the object functions.
+func advance_construction(minutes: int) -> void:
+	if minutes <= 0 or _ghosts.is_empty():
+		return
+	for ghost in _ghosts.duplicate():
+		var state: String = _construction.advance(ghost, minutes, _inventory)
+		if state == "waiting_materials":
+			continue
+		_refresh_inventory()
+		area_view.refresh_ghosts()
+		if state == "complete":
+			_finish_ghost(ghost)
+		return
+
+
+func _finish_ghost(ghost: Dictionary) -> void:
+	var recipe: Dictionary = _crafting.get_recipe(str(ghost.get("recipe_id", "")))
+	var anchor_data: Array = ghost.get("anchor", [0, 0])
+	var anchor := Vector2i(int(anchor_data[0]), int(anchor_data[1]))
+	var finished := false
+	if str(ghost.get("kind", "")) == "repair":
+		finished = area_view.repair_roof(str(ghost.get("target_id", "")))
+		if finished:
+			_status_label.text = _construction.message("repair_done", "猟師小屋の屋根を修理した。")
+			add_notification("info", _status_label.text)
+	else:
+		finished = area_view.place_object(recipe, anchor, str(ghost.get("id", "")))
+		if finished:
+			_status_label.text = _construction.message("construction_done",
+				"%sができた。") % ghost.get("name", "建物")
+			add_notification("info", _status_label.text)
+			settler.show_bubble(_status_label.text)
+	if not finished:
+		# Should not happen (the tiles were reserved); keep the ghost
+		# rather than losing the carried materials.
+		_status_label.text = "工事を仕上げられなかった。設計図はそのまま残っている。"
+		return
+	_ghosts.erase(ghost)
+	if _selected_ghost_id == str(ghost.get("id", "")):
+		_selected_ghost_id = ""
+	area_view.set_ghosts(_ghosts)
+	if is_instance_valid(_mini_area):
+		_mini_area.sync_state_from(area_view)
+	_refresh_inventory()
+	_refresh_goal_card(_game_started)
+
+
+## Walk the resident toward the first workable ghost so carrying and
+## building are visible; progress itself is timed in
+## advance_construction.
+func _send_settler_to_construction() -> void:
+	if _ghosts.is_empty() or settler.is_moving or _needs.sleeping:
+		return
+	var start: Vector2i = area_view.world_to_tile(area_view.to_local(settler.global_position))
+	for ghost in _ghosts:
+		if _ghost_missing_materials(ghost).size() > 0 \
+				and ConstructionSystemScript.remaining_materials(ghost).size() > 0 \
+				and not _construction.is_fully_delivered(ghost):
+			# Still short overall; only walk over once something can
+			# actually be carried or built.
+			var can_carry := false
+			for item_id in ConstructionSystemScript.remaining_materials(ghost):
+				if int(_inventory.get(item_id, 0)) > 0:
+					can_carry = true
+			if not can_carry:
+				continue
+		var target := _construction_work_tile(ghost, start)
+		if target.x < 0 or target == start:
+			return
+		var path: Array[Vector2i] = area_view.find_path(start, target)
+		if not path.is_empty():
+			settler.follow_path(path, area_view.tile_size)
+		return
+
+
+func _construction_work_tile(ghost: Dictionary, start: Vector2i) -> Vector2i:
+	var work_tile: Array = ghost.get("work_tile", [])
+	if work_tile.size() == 2:
+		var cell := Vector2i(int(work_tile[0]), int(work_tile[1]))
+		if area_view.is_tile_walkable(cell):
+			return cell
+	# Furniture and repairs: nearest walkable tile beside the footprint.
+	var best := Vector2i(-1, -1)
+	var best_distance := 2147483647
+	for cell in ConstructionSystemScript.footprint_cells(ghost):
+		for offset in [Vector2i(0, 1), Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, -1)]:
+			var candidate: Vector2i = cell + offset
+			if not area_view.is_tile_walkable(candidate):
+				continue
+			var distance := candidate.distance_squared_to(start)
+			if distance < best_distance:
+				best_distance = distance
+				best = candidate
+	return best
+
 
 func _update_placement_preview(global_position: Vector2) -> void:
 	var recipe: Dictionary = _crafting.get_recipe(_selected_recipe_id)
@@ -1271,7 +1485,7 @@ func _complete_pending_placement() -> void:
 	var recipe_id := _pending_placement_recipe_id
 	var anchor := _pending_placement_anchor
 	var recipe: Dictionary = _crafting.get_recipe(recipe_id)
-	if recipe.is_empty() or not area_view.can_place_object(recipe, anchor):
+	if recipe.is_empty() or not area_view.placement_reason(recipe, anchor).is_empty():
 		_pending_placement_recipe_id = ""
 		_pending_placement_anchor = Vector2i(-1, -1)
 		_status_label.text = "建築場所を確保できなかった。別の場所を選ぶ。"
@@ -1288,14 +1502,8 @@ func _complete_pending_placement() -> void:
 		return
 	_pending_placement_recipe_id = ""
 	_pending_placement_anchor = Vector2i(-1, -1)
-	if not _crafting.try_spend(recipe_id, _inventory):
-		_notify_recipe_shortage(recipe_id)
-		return
-	if not area_view.place_object(recipe, anchor):
-		_status_label.text = "配置できなかった。材料は消費していない。"
-		return
-	_refresh_inventory()
-	_status_label.text = "%sを設置した。" % recipe.get("name", "建物")
+	_place_ghost(recipe_id, anchor)
+
 
 func _order_harvest(resource: Dictionary) -> void:
 	var quantity := roundi(_harvest_quantity.value) if is_instance_valid(_harvest_quantity) else 1
@@ -1555,6 +1763,8 @@ func _on_settler_arrived() -> void:
 	if not _harvest_orders.is_empty():
 		_harvest_for_current_order()
 		return
+	if not _ghosts.is_empty() and _pending_resource_id.is_empty():
+		return
 	if _pending_resource_id.is_empty():
 		return
 	var result: Dictionary = area_view.harvest_one(_pending_resource_id, _clock.total_day_index)
@@ -1720,6 +1930,8 @@ func snapshot_world() -> Dictionary:
 		"construction": {
 			"pending_placement_recipe_id": _pending_placement_recipe_id,
 			"pending_placement_anchor": [_pending_placement_anchor.x, _pending_placement_anchor.y],
+			"ghosts": ConstructionSystemScript.serialize_ghosts(_ghosts),
+			"next_ghost_sequence": _next_ghost_sequence,
 		},
 		"inventory": _inventory.duplicate(true),
 		"work_orders": {
@@ -1778,6 +1990,14 @@ func apply_world(world: Dictionary) -> void:
 		if anchor.size() == 2 else Vector2i(-1, -1)
 	_selected_recipe_id = ""
 	area_view.hide_placement_preview()
+	# Blueprint ghosts with delivered materials and progress (Q.5);
+	# older saves without the key read as none.
+	_ghosts = ConstructionSystemScript.deserialize_ghosts(construction.get("ghosts", []))
+	_next_ghost_sequence = int(construction.get("next_ghost_sequence", _ghosts.size() + 1))
+	_selected_ghost_id = ""
+	area_view.set_ghosts(_ghosts)
+	if is_instance_valid(_mini_area):
+		_mini_area.sync_state_from(area_view)
 	var orders: Dictionary = world.get("work_orders", {}) \
 		if world.get("work_orders") is Dictionary else {}
 	_harvest_orders.clear()

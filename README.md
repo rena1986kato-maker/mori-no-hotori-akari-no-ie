@@ -21,7 +21,14 @@ M1 through M4 of 『森のほとり、灯りの家』. The initial map is an 80 
     & 'C:\Users\user\AppData\Local\Programs\Godot\4.8\Godot_v4.8-stable_win64_console.exe' --headless --path . --script res://tests/test_title_screen.gd
     & 'C:\Users\user\AppData\Local\Programs\Godot\4.8\Godot_v4.8-stable_win64_console.exe' --headless --path . --script res://tests/test_world_save.gd
 
-Construction completes immediately in this prototype. Hauling and the later milestones are outside the implemented scope.
+Construction follows spec appendix Q: placing a recipe stands a blueprint
+ghost (even when materials are short), the resident carries materials in
+(5 per trip) and builds over time (furniture 30 / small building 60 game
+minutes), and the object only functions once complete. Reserved tiles
+(footprint plus work tile) reject overlaps with a one-line reason, and
+cancelling a blueprint (click it, then Esc) refunds carried materials in
+full (`data/construction.json`, `scripts/construction/construction_system.gd`,
+`tests/test_construction_ghosts.gd`).
 
 ## Specification data (spec v1.11)
 
@@ -61,7 +68,7 @@ important events with a small 保存中… indicator, and corrupt or
 newer-format slots are shown in the picker without being deleted, with
 前の保存に戻す restoring the `.bak` generation
 (`tests/test_world_save.gd`). The current specification is
-`docs/森のほとり、灯りの家_詳細仕様書_v1.17.md`.
+`docs/森のほとり、灯りの家_詳細仕様書_v1.19.md`.
 
 HUD panels （指示／時計／小窓／通知） toggle from the top row or keys
 1-4 / Tab, with a notification list (max 5 shown / 20 kept, same text

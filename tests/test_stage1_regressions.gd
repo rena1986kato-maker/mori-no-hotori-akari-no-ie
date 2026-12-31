@@ -93,14 +93,15 @@ func _run() -> void:
 	if not escape_path.is_empty():
 		settler.position = area.tile_center(escape_path.back())
 		main._on_settler_arrived()
-	_check(int(main._inventory["branch"]) == 0 and int(main._inventory["stone"]) == 0, "materials should be spent after placement completes")
+	_check(int(main._inventory["branch"]) == 5 and int(main._inventory["stone"]) == 3, "materials are carried to the blueprint, not spent at placement (appendix Q)")
+	_check(main.get_ghost_snapshots().size() == 1, "a blueprint ghost should stand after the settler vacates")
 	var player_tile: Vector2i = area.world_to_tile(settler.position)
 	var object_over_player := false
 	for y in range(anchor.y, anchor.y + int(recipe["footprint"][1])):
 		for x in range(anchor.x, anchor.x + int(recipe["footprint"][0])):
 			if player_tile == Vector2i(x, y):
 				object_over_player = true
-	_check(not object_over_player and area.get_object_snapshot().size() == 1, "placement should move the settler out of the footprint before placing")
+	_check(not object_over_player and area.get_object_snapshot().is_empty(), "placement should move the settler out of the footprint before the blueprint stands")
 
 	var readme := FileAccess.get_file_as_string("res://README.md")
 	_check(not readme.contains("Set-Location .\\game"), "README should use the actual repository root")

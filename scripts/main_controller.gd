@@ -7,6 +7,7 @@ const AreaViewScript = preload("res://scripts/world/area_view.gd")
 const SettlerScript = preload("res://scripts/actors/settler.gd")
 const SaveSystemScript = preload("res://scripts/save/save_system.gd")
 const TitleScreenScript = preload("res://scripts/ui/title_screen.gd")
+const NotificationListScript = preload("res://scripts/ui/notification_list.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -57,6 +58,15 @@ var _play_seconds: float = 0.0
 var _saving_label: Label
 var _saving_label_remaining: float = 0.0
 var _loading: bool = false
+# HUD visibility (appendix N): panel id -> Control, toggle buttons, and
+# the notification list. Visibility is a global setting (M.4), not part
+# of a save slot.
+var _hud_panels: Dictionary = {}
+var _hud_toggle_buttons: Dictionary = {}
+var _hud_all_hidden: bool = false
+var _notifications = NotificationListScript.new()
+var _notification_list_box: VBoxContainer
+var _notification_empty_label: Label
 # World-state sections whose systems arrive in later stages (weather,
 # immigrants, crops, Rita, travelers, records...). They are saved and
 # restored as-is from now on (appendix M.4) so those stages only fill
@@ -201,6 +211,7 @@ func _build_hud() -> void:
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	panel.add_theme_stylebox_override("panel", _panel_style())
 	canvas.add_child(panel)
+	_hud_panels["main"] = panel
 	var stack := VBoxContainer.new()
 	stack.add_theme_constant_override("separation", 7)
 	panel.add_child(stack)
@@ -271,11 +282,13 @@ func _build_hud() -> void:
 		recipe_list.add_child(button)
 	var clock_panel := PanelContainer.new()
 	clock_panel.name = "ClockPanel"
-	clock_panel.position = Vector2(905, 16)
+	clock_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	clock_panel.position = Vector2(-375, 16)
 	clock_panel.custom_minimum_size = Vector2(355, 0)
 	clock_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	clock_panel.add_theme_stylebox_override("panel", _panel_style())
 	canvas.add_child(clock_panel)
+	_hud_panels["clock"] = clock_panel
 	var clock_stack := VBoxContainer.new()
 	clock_panel.add_child(clock_stack)
 	_clock_label = Label.new()
@@ -308,11 +321,13 @@ func _build_hud() -> void:
 	controls.add_child(save_button)
 	var mini_panel := PanelContainer.new()
 	mini_panel.name = "MiniPanel"
-	mini_panel.position = Vector2(928, 485)
+	mini_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	mini_panel.position = Vector2(-352, -235)
 	mini_panel.custom_minimum_size = Vector2(336, 208)
 	mini_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	mini_panel.add_theme_stylebox_override("panel", _panel_style())
 	canvas.add_child(mini_panel)
+	_hud_panels["mini"] = mini_panel
 	var mini_stack := VBoxContainer.new()
 	mini_stack.name = "MiniStack"
 	mini_panel.add_child(mini_stack)
@@ -320,6 +335,9 @@ func _build_hud() -> void:
 	_style_label(_mini_title_label, 13, Color("f5d9a0"))
 	mini_stack.add_child(_mini_title_label)
 	mini_stack.add_child(_mini_container)
+	_build_notification_panel(canvas)
+	_build_hud_toolbar(canvas)
+	_apply_saved_hud_visibility()
 	_saving_label = Label.new()
 	_saving_label.name = "SavingLabel"
 	_saving_label.text = "保存中…"
@@ -331,6 +349,144 @@ func _build_hud() -> void:
 	_mini_area.sync_state_from(area_view)
 	_update_mini_title()
 	_refresh_harvest_order_list()
+
+# --- HUD visibility and notifications (appendix N) ---
+
+func _build_notification_panel(canvas: CanvasLayer) -> void:
+	var panel := PanelContainer.new()
+	panel.name = "NotificationPanel"
+	panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	panel.position = Vector2(-352, 150)
+	panel.custom_minimum_size = Vector2(336, 0)
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	panel.add_theme_stylebox_override("panel", _panel_style())
+	canvas.add_child(panel)
+	_hud_panels["notifications"] = panel
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 5)
+	panel.add_child(stack)
+	var heading := Label.new()
+	heading.text = "お知らせ"
+	_style_label(heading, 13, Color("f5d9a0"))
+	stack.add_child(heading)
+	_notification_empty_label = Label.new()
+	_notification_empty_label.name = "NotificationEmpty"
+	_notification_empty_label.text = "まだ何もない。静かな朝だ。"
+	_style_label(_notification_empty_label, 12, Color("b8a888"))
+	stack.add_child(_notification_empty_label)
+	_notification_list_box = VBoxContainer.new()
+	_notification_list_box.name = "NotificationList"
+	_notification_list_box.add_theme_constant_override("separation", 4)
+	stack.add_child(_notification_list_box)
+
+
+func _build_hud_toolbar(canvas: CanvasLayer) -> void:
+	# The one always-visible row (appendix N.1): toggles each panel.
+	var bar := HBoxContainer.new()
+	bar.name = "HudToolbar"
+	bar.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	bar.position = Vector2(-170, 10)
+	bar.add_theme_constant_override("separation", 6)
+	canvas.add_child(bar)
+	for panel_def in NotificationListScript.load_config().get("panels", []):
+		var panel_id := str(panel_def.get("id", ""))
+		var button := Button.new()
+		button.name = "HudToggle_" + panel_id
+		button.toggle_mode = true
+		button.button_pressed = bool(panel_def.get("default_visible", true))
+		button.text = "%s %s" % [panel_def.get("label", panel_id), panel_def.get("key", "")]
+		button.tooltip_text = "表示／非表示（キー %s、Tabで全部）" % panel_def.get("key", "")
+		_style_button(button)
+		button.toggled.connect(_on_hud_toggle.bind(panel_id))
+		bar.add_child(button)
+		_hud_toggle_buttons[panel_id] = button
+
+
+func _on_hud_toggle(enabled: bool, panel_id: String) -> void:
+	set_panel_visible(panel_id, enabled)
+
+
+func set_panel_visible(panel_id: String, visible: bool) -> void:
+	if _hud_panels.has(panel_id):
+		_hud_panels[panel_id].visible = visible
+	if _hud_toggle_buttons.has(panel_id):
+		_hud_toggle_buttons[panel_id].set_pressed_no_signal(visible)
+	_save_hud_visibility()
+
+
+func is_panel_visible(panel_id: String) -> bool:
+	return _hud_panels.has(panel_id) and _hud_panels[panel_id].visible
+
+
+func toggle_all_hud() -> void:
+	_hud_all_hidden = not _hud_all_hidden
+	for panel_id in _hud_panels:
+		_hud_panels[panel_id].visible = not _hud_all_hidden
+		if _hud_toggle_buttons.has(panel_id):
+			_hud_toggle_buttons[panel_id].set_pressed_no_signal(not _hud_all_hidden)
+	_save_hud_visibility()
+
+
+func _apply_saved_hud_visibility() -> void:
+	var saved: Dictionary = _saves.load_settings().get("hud_visibility", {})
+	for panel_id in _hud_panels:
+		if saved.has(panel_id):
+			var visible := bool(saved[panel_id])
+			_hud_panels[panel_id].visible = visible
+			if _hud_toggle_buttons.has(panel_id):
+				_hud_toggle_buttons[panel_id].set_pressed_no_signal(visible)
+
+
+func _save_hud_visibility() -> void:
+	var settings: Dictionary = _saves.load_settings()
+	var visibility := {}
+	for panel_id in _hud_panels:
+		visibility[panel_id] = _hud_panels[panel_id].visible
+	settings["hud_visibility"] = visibility
+	_saves.save_settings(settings)
+
+
+## Adds a quiet notification (appendix C / N.2). Same kind+text is
+## reported at most once per game day; important ones always show.
+func add_notification(kind: String, text: String) -> int:
+	var entry_id: int = _notifications.add(
+		kind, text, _clock.total_day_index, _clock.minute_of_day)
+	if entry_id >= 0:
+		_refresh_notification_list()
+	return entry_id
+
+
+func dismiss_notification(entry_id: int) -> void:
+	if _notifications.dismiss(entry_id):
+		_refresh_notification_list()
+
+
+func _refresh_notification_list() -> void:
+	if _notification_list_box == null:
+		return
+	for child in _notification_list_box.get_children():
+		child.queue_free()
+	var entries: Array[Dictionary] = _notifications.visible_entries()
+	_notification_empty_label.visible = entries.is_empty()
+	for entry in entries:
+		var row := HBoxContainer.new()
+		var label := Label.new()
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var mark := "！" if entry["kind"] == "important" else "・"
+		label.text = "%s %s %s" % [
+			NotificationListScript.time_text(entry), mark, entry["text"]]
+		_style_label(label, 12,
+			Color("f5d9a0") if entry["kind"] == "important" else Color("ece1c8"))
+		row.add_child(label)
+		var close := Button.new()
+		close.text = "×"
+		close.tooltip_text = "このお知らせを消す"
+		_style_button(close)
+		close.pressed.connect(dismiss_notification.bind(int(entry["id"])))
+		row.add_child(close)
+		_notification_list_box.add_child(row)
+
 
 func _process(delta: float) -> void:
 	settler.movement_paused = _clock.paused
@@ -529,12 +685,14 @@ func _on_recipe_pressed(recipe_id: String) -> void:
 		var result: Dictionary = _crafting.craft_material(recipe_id, _inventory)
 		if result.is_empty():
 			_status_label.text = _missing_text(recipe_id)
+			add_notification("shortage", _status_label.text)
 			return
 		_refresh_inventory()
 		_status_label.text = "%sを作った。" % recipe.get("name", "中間材")
 		return
 	if not _crafting.can_afford(recipe_id, _inventory):
 		_status_label.text = _missing_text(recipe_id)
+		add_notification("shortage", _status_label.text)
 		return
 	_selected_recipe_id = recipe_id
 	if str(recipe.get("kind", "")) == "repair":
@@ -557,6 +715,18 @@ func _missing_text(recipe_id: String) -> String:
 func _unhandled_input(event: InputEvent) -> void:
 	if not _game_started:
 		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		# Panel toggles (appendix N.1): 1=指示 2=時計 3=小窓 4=通知、Tab=全部。
+		var panel_by_key := {KEY_1: "main", KEY_2: "clock", KEY_3: "mini", KEY_4: "notifications"}
+		if event.keycode == KEY_TAB:
+			toggle_all_hud()
+			get_viewport().set_input_as_handled()
+			return
+		if panel_by_key.has(event.keycode):
+			var panel_id: String = panel_by_key[event.keycode]
+			set_panel_visible(panel_id, not is_panel_visible(panel_id))
+			get_viewport().set_input_as_handled()
+			return
 	if _needs.sleeping:
 		return
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
@@ -610,10 +780,12 @@ func _handle_recipe_click(local_click: Vector2) -> void:
 			return
 		if not _crafting.try_spend(_selected_recipe_id, _inventory):
 			_status_label.text = _missing_text(_selected_recipe_id)
+			add_notification("shortage", _status_label.text)
 			return
 		area_view.repair_roof(str(building.get("id", "")))
 		_refresh_inventory()
 		_status_label.text = "猟師小屋の屋根を修理した。"
+		add_notification("info", "猟師小屋の屋根を修理した。")
 		_clear_selected_recipe()
 		return
 	var anchor: Vector2i = area_view.world_to_tile(local_click)
@@ -622,6 +794,7 @@ func _handle_recipe_click(local_click: Vector2) -> void:
 		return
 	if not _crafting.can_afford(_selected_recipe_id, _inventory):
 		_status_label.text = _missing_text(_selected_recipe_id)
+		add_notification("shortage", _status_label.text)
 		return
 	var settler_cell: Vector2i = area_view.world_to_tile(area_view.to_local(settler.global_position))
 	if _tile_in_placement_footprint(recipe, anchor, settler_cell):
@@ -637,6 +810,7 @@ func _handle_recipe_click(local_click: Vector2) -> void:
 		return
 	if not _crafting.try_spend(_selected_recipe_id, _inventory):
 		_status_label.text = _missing_text(_selected_recipe_id)
+		add_notification("shortage", _status_label.text)
 		return
 	if not area_view.place_object(recipe, anchor):
 		_status_label.text = "配置できなかった。材料は消費していない。"
@@ -739,6 +913,7 @@ func _complete_pending_placement() -> void:
 	_pending_placement_anchor = Vector2i(-1, -1)
 	if not _crafting.try_spend(recipe_id, _inventory):
 		_status_label.text = _missing_text(recipe_id)
+		add_notification("shortage", _status_label.text)
 		return
 	if not area_view.place_object(recipe, anchor):
 		_status_label.text = "配置できなかった。材料は消費していない。"
@@ -1029,6 +1204,7 @@ func save_to_slot(slot_id: String) -> bool:
 		_show_saving_indicator()
 		_close_save_picker()
 		_status_label.text = "セーブした。"
+		add_notification("info", "セーブした。")
 		return true
 	_title_screen.set_message("セーブできませんでした。")
 	return false

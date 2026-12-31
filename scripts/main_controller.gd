@@ -5,6 +5,8 @@ const WorldClockScript = preload("res://scripts/simulation/world_clock.gd")
 const NeedSimulationScript = preload("res://scripts/simulation/need_simulation.gd")
 const AreaViewScript = preload("res://scripts/world/area_view.gd")
 const SettlerScript = preload("res://scripts/actors/settler.gd")
+const SaveSystemScript = preload("res://scripts/save/save_system.gd")
+const TitleScreenScript = preload("res://scripts/ui/title_screen.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -47,6 +49,11 @@ var _needs = NeedSimulationScript.new()
 var _fast_forward_multiplier: float = 3.0
 var _ui_refresh_remaining: float = 0.0
 var _last_warm_note_day: int = -1
+var _saves = SaveSystemScript.new()
+var _title_layer: CanvasLayer
+var _title_screen: Control
+var _game_started: bool = false
+var _play_seconds: float = 0.0
 
 func _ready() -> void:
 	_load_simulation_config()
@@ -57,6 +64,7 @@ func _ready() -> void:
 	_refresh_inventory()
 	_update_clock_display()
 	_update_needs_display()
+	_build_title_screen()
 
 func _load_simulation_config() -> void:
 	var file := FileAccess.open("res://data/simulation.json", FileAccess.READ)
@@ -271,6 +279,12 @@ func _build_hud() -> void:
 	_sleep_skip_button.pressed.connect(_on_sleep_skip_pressed)
 	_style_button(_sleep_skip_button)
 	controls.add_child(_sleep_skip_button)
+	var save_button := Button.new()
+	save_button.name = "SaveButton"
+	save_button.text = "セーブ"
+	save_button.pressed.connect(_on_save_pressed)
+	_style_button(save_button)
+	controls.add_child(save_button)
 	var mini_panel := PanelContainer.new()
 	mini_panel.name = "MiniPanel"
 	mini_panel.position = Vector2(928, 485)
@@ -292,6 +306,8 @@ func _build_hud() -> void:
 
 func _process(delta: float) -> void:
 	settler.movement_paused = _clock.paused
+	if _game_started and not _clock.paused:
+		_play_seconds += delta
 	settler.movement_speed_multiplier = _clock.speed_multiplier
 	var absolute_start_minute: int = _clock.total_day_index * 1440 + _clock.minute_of_day
 	var previous_day_index: int = _clock.total_day_index
@@ -303,7 +319,8 @@ func _process(delta: float) -> void:
 		var sheltered: bool = area_view.is_sheltered(current_cell)
 		var near_fire: bool = area_view.is_near_fire(current_cell, 4)
 		_needs.advance(advanced_minutes, absolute_start_minute, settler.is_moving, sheltered, near_fire)
-	_handle_autonomous_action()
+	if _game_started:
+		_handle_autonomous_action()
 	_update_camera_targets()
 	_update_daylight()
 	_ui_refresh_remaining -= delta
@@ -496,6 +513,8 @@ func _missing_text(recipe_id: String) -> String:
 	return "材料が足りない: " + "、".join(parts)
 
 func _unhandled_input(event: InputEvent) -> void:
+	if not _game_started:
+		return
 	if _needs.sleeping:
 		return
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
@@ -893,3 +912,125 @@ func _refresh_inventory() -> void:
 
 
 
+
+
+# --- Title screen, new game, save / load (spec appendix M.1-M.3, M.5 step 2) ---
+# The full world state (buildings, areas, orders, ...) is saved and restored
+# in step 3; this step wires the title and slot picker to the clock,
+# inventory and the protagonist so the flow is playable end to end.
+
+func _build_title_screen() -> void:
+	_title_layer = CanvasLayer.new()
+	_title_layer.name = "TitleLayer"
+	_title_layer.layer = 10
+	add_child(_title_layer)
+	_title_screen = TitleScreenScript.new()
+	_title_screen.name = "TitleScreen"
+	_title_layer.add_child(_title_screen)
+	_title_screen.new_game_requested.connect(start_new_game)
+	_title_screen.load_requested.connect(load_from_slot)
+	_title_screen.save_requested.connect(save_to_slot)
+	_title_screen.closed.connect(_close_save_picker)
+	_title_screen.setup(_saves)
+	# Game time does not advance on the title screen (M.1).
+	_clock.paused = true
+	settler.movement_paused = true
+
+func is_title_visible() -> bool:
+	return is_instance_valid(_title_layer) and _title_layer.visible
+
+func start_new_game() -> void:
+	_game_started = true
+	_play_seconds = 0.0
+	_title_layer.visible = false
+	_clock.paused = false
+	settler.movement_paused = false
+	# Autosave right after a new game starts (M.3).
+	_saves.save_game(SaveSystemScript.AUTOSAVE_SLOT, snapshot_world(), {"play_seconds": 0})
+	_status_label.text = "森のほとりに着いた。素材をクリックして採取を指示しよう。"
+	_update_clock_display()
+
+func load_from_slot(slot_id: String) -> bool:
+	var result: Dictionary = _saves.load_game(slot_id)
+	if not bool(result.get("ok", false)):
+		_title_screen.set_message("そのスロットは読み込めませんでした。データはそのまま残しています。")
+		_title_screen.show_slot_picker("load")
+		return false
+	apply_world(result.get("world", {}))
+	_play_seconds = float(result.get("meta", {}).get("play_seconds", 0))
+	_game_started = true
+	_title_layer.visible = false
+	_clock.paused = false
+	settler.movement_paused = false
+	_status_label.text = "ロードした。続きをどうぞ。"
+	_refresh_inventory()
+	_update_clock_display()
+	_update_needs_display()
+	return true
+
+func save_to_slot(slot_id: String) -> bool:
+	var result: Dictionary = _saves.save_game(slot_id, snapshot_world(),
+		{"play_seconds": int(_play_seconds)})
+	if bool(result.get("ok", false)):
+		_close_save_picker()
+		_status_label.text = "セーブした。"
+		return true
+	_title_screen.set_message("セーブできませんでした。")
+	return false
+
+func _on_save_pressed() -> void:
+	if not _game_started:
+		return
+	_clock.paused = true
+	settler.movement_paused = true
+	_title_layer.visible = true
+	_title_screen.set_message("")
+	_title_screen.show_slot_picker("save")
+
+func _close_save_picker() -> void:
+	_title_layer.visible = false
+	if _game_started:
+		_clock.paused = false
+		settler.movement_paused = false
+		_update_clock_display()
+
+func snapshot_world() -> Dictionary:
+	return {
+		"clock": {
+			"year": _clock.year,
+			"season_index": _clock.season_index,
+			"day_of_season": _clock.day_of_season,
+			"minute_of_day": _clock.minute_of_day,
+			"total_day_index": _clock.total_day_index,
+		},
+		"inventory": _inventory.duplicate(true),
+		"residents": [{
+			"id": "gard",
+			"x": settler.position.x,
+			"y": settler.position.y,
+			"fullness": _needs.fullness,
+			"energy": _needs.energy,
+			"body_temperature": _needs.body_temperature,
+		}],
+	}
+
+func apply_world(world: Dictionary) -> void:
+	var clock: Dictionary = world.get("clock", {})
+	_clock.year = int(clock.get("year", 1))
+	_clock.season_index = clampi(int(clock.get("season_index", 0)), 0, 3)
+	_clock.day_of_season = int(clock.get("day_of_season", 1))
+	_clock.minute_of_day = clampi(int(clock.get("minute_of_day", 360)), 0, 1439)
+	_clock.total_day_index = int(clock.get("total_day_index", 0))
+	var inventory: Dictionary = world.get("inventory", {})
+	for item_id in _inventory:
+		_inventory[item_id] = int(inventory.get(item_id, 0))
+	var residents: Array = world.get("residents", [])
+	if not residents.is_empty() and residents[0] is Dictionary:
+		var gard: Dictionary = residents[0]
+		if gard.has("x") and gard.has("y"):
+			settler.position = Vector2(float(gard["x"]), float(gard["y"]))
+		_needs.fullness = float(gard.get("fullness", _needs.fullness))
+		_needs.energy = float(gard.get("energy", _needs.energy))
+		_needs.body_temperature = float(gard.get("body_temperature", _needs.body_temperature))
+	_needs.wake_up()
+	settler.set_sleeping(false)

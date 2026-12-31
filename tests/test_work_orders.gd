@@ -8,8 +8,13 @@ func _initialize() -> void:
 func _run() -> void:
 	var packed: PackedScene = load("res://scenes/main.tscn")
 	var main: Node = packed.instantiate()
+	# The game now starts on the title screen (appendix M.1); begin a new
+	# game with an isolated save directory before giving work orders.
+	main._saves = preload("res://scripts/save/save_system.gd").new(
+		"user://test_work_orders_%d" % Time.get_ticks_msec())
 	root.add_child(main)
 	await process_frame
+	main.start_new_game()
 
 	for method_name in ["enqueue_harvest_order", "get_harvest_order_snapshots", "cancel_harvest_order", "move_harvest_order"]:
 		_check(main.has_method(method_name), "main controller should expose " + method_name)

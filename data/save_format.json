@@ -1,5 +1,4 @@
 {
-  "source": "docs/森のほとり、灯りの家_詳細仕様書_v1.13.md 付録M",
   "appendix": "M",
   "atomic_write": true,
   "autosave_slot": "auto",
@@ -17,13 +16,26 @@
   ],
   "schema_version": 1,
   "settings_stored_separately": true,
+  "slot_display_order": [
+    "auto",
+    "slot1",
+    "slot2",
+    "slot3"
+  ],
   "slots": [
     "auto",
     "slot1",
     "slot2",
     "slot3"
   ],
+  "source": "docs/森のほとり、灯りの家_詳細仕様書_v1.13.md 付録M",
   "spec_version": "v1.13",
+  "title_menu": [
+    "continue",
+    "new_game",
+    "load",
+    "settings"
+  ],
   "world_keys": [
     "clock",
     "weather",

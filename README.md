@@ -94,7 +94,7 @@ owner and processed (white background removed, trimmed, sheet-aligned) before
 being committed:
 
 - `assets/characters/gard.png` — protagonist Gard, 4 directions x 4 frames (48x64 cells)
-- `assets/characters/mira.png` — craftsman Mira, same layout (not in game yet)
+- `assets/characters/mira.png` — craftsman Mira, same layout (in game since appendix S)
 - `assets/trees/tree_broadleaf.png` / `tree_pine.png` / `tree_dead.png`
 - `assets/buildings/hut_broken.png` / `hut_repaired.png` — hunter hut before/after roof repair
 
@@ -134,3 +134,20 @@ never used by auto-craft) and a per-resident auto-craft switch beside
 the global one. Conversation bubbles (within 3 tiles, at most once
 per 120 game minutes) are implemented and will show once a second
 resident arrives in stage 3.
+
+First immigrant Mira (spec v1.24 appendix S.5 step 1, `data/mira.json`,
+`scripts/simulation/mira_system.gd`, `scripts/actors/mira.gd`,
+`tests/test_mira_scenario.gd`): she appears at the beast-trail entrance
+(tile 39,75) at 9:00 the morning after the stove is finished or on
+spring day 5, whichever comes first, with a one-time notification and a
+marker in the main view and mini window. Clicking her opens the
+candidate panel (name / job / specialty / state / next step); 会いに行く
+and 渡す are ordinary queued orders Gard walks to (evening orders carry
+to the next morning), the request is wood x3 + old nails x3 shown
+excluding reserved materials with per-material gather buttons, and
+nothing is consumed until he arrives. Six old nails lie around the hut
+from the start and the deficit is replenished the next morning while
+the request is open. Her state is saved in the immigrants section
+(old saves read as not appeared) and meeting / request completion
+autosave. The one-day stay, axe sharpening and migration (S.3/S.4)
+come in step 2.

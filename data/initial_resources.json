@@ -195,6 +195,96 @@
       "max_amount": 6,
       "respawn_days": 3,
       "blocks_movement": false
+    },
+    {
+      "id": "old_nail_01",
+      "kind": "old_nail",
+      "item_id": "old_nail",
+      "name": "古い釘",
+      "tile": [
+        34,
+        26
+      ],
+      "amount": 1,
+      "max_amount": 1,
+      "respawn_days": 0,
+      "no_respawn": true,
+      "blocks_movement": false
+    },
+    {
+      "id": "old_nail_02",
+      "kind": "old_nail",
+      "item_id": "old_nail",
+      "name": "古い釘",
+      "tile": [
+        43,
+        26
+      ],
+      "amount": 1,
+      "max_amount": 1,
+      "respawn_days": 0,
+      "no_respawn": true,
+      "blocks_movement": false
+    },
+    {
+      "id": "old_nail_03",
+      "kind": "old_nail",
+      "item_id": "old_nail",
+      "name": "古い釘",
+      "tile": [
+        34,
+        33
+      ],
+      "amount": 1,
+      "max_amount": 1,
+      "respawn_days": 0,
+      "no_respawn": true,
+      "blocks_movement": false
+    },
+    {
+      "id": "old_nail_04",
+      "kind": "old_nail",
+      "item_id": "old_nail",
+      "name": "古い釘",
+      "tile": [
+        43,
+        33
+      ],
+      "amount": 1,
+      "max_amount": 1,
+      "respawn_days": 0,
+      "no_respawn": true,
+      "blocks_movement": false
+    },
+    {
+      "id": "old_nail_05",
+      "kind": "old_nail",
+      "item_id": "old_nail",
+      "name": "古い釘",
+      "tile": [
+        36,
+        34
+      ],
+      "amount": 1,
+      "max_amount": 1,
+      "respawn_days": 0,
+      "no_respawn": true,
+      "blocks_movement": false
+    },
+    {
+      "id": "old_nail_06",
+      "kind": "old_nail",
+      "item_id": "old_nail",
+      "name": "古い釘",
+      "tile": [
+        42,
+        34
+      ],
+      "amount": 1,
+      "max_amount": 1,
+      "respawn_days": 0,
+      "no_respawn": true,
+      "blocks_movement": false
     }
   ]
 }

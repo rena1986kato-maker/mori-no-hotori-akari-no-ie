@@ -1,0 +1,95 @@
+{
+  "appearance": {
+    "fallback_day_of_season": 5,
+    "fallback_minute": 540,
+    "fallback_season_index": 0,
+    "notification_kind": "info",
+    "notification_text": "獣道の方で、誰かが荷車を直しているようだ",
+    "place_name": "獣道の入口",
+    "stove_next_morning_minute": 540,
+    "tile": [
+      39,
+      75
+    ]
+  },
+  "appendix": "S",
+  "candidate": {
+    "age": 28,
+    "id": "mira",
+    "job": "職人（鍛冶・金工）",
+    "name": "ミラ",
+    "specialty": "鍛冶、道具の修理・改良、釘・金具・農具の作成"
+  },
+  "messages": {
+    "cancel_order_button": "指示を取り消す",
+    "cart_fixed_bubble": "直った。ありがとう",
+    "click_busy": "ミラへの指示を実行中。候補者パネルから取り消せる。",
+    "close_button": "閉じる",
+    "deliver_button": "渡す",
+    "deliver_done": "ミラに材料を渡した。荷車の車輪が直った。明日、ミラが拠点へ来る。",
+    "deliver_gard": "材料を持ってきたよ",
+    "deliver_mira": "ありがとう。これで直る。明日、拠点へお礼に寄らせて",
+    "deliver_ordered": "材料をミラに渡しに行く指示を予約した。",
+    "deliver_short": "材料が足りなくなっていた。集め直してから渡そう。",
+    "gather_button": "%sの採取指示を出す",
+    "meeting_done": "ミラと出会った。お願い：木材×3、古い釘×3。集めたら「渡す」で届けよう。",
+    "meeting_gard": "荷車、直すのを手伝おうか",
+    "meeting_mira": "ああ、助かる。私はミラ。職人をしてる",
+    "meeting_request": "車輪の修理に、木材が3つと古い釘が3ついるんだ。古い釘は小屋の周りにも落ちてるはず",
+    "nails_replenished": "小屋の周りで、古い釘がまた見つかった。",
+    "order_cancelled": "ミラへの指示を取り消した。",
+    "panel_title": "移民候補",
+    "request_short": "材料がまだ足りない。不足分の採取指示を出せる。",
+    "visit_button": "会いに行く",
+    "visit_ordered": "ミラに会いに行く指示を予約した。ガルドが獣道の入口へ歩く。",
+    "visit_waiting_evening": "ミラに会いに行く指示を予約した。夕方なので、明日向かう。",
+    "working_bubble": "車輪が…あと少し"
+  },
+  "next_operations": {
+    "awaiting_meeting": "「会いに行く」で獣道の入口へ向かう",
+    "awaiting_migration": "空き家とかまどが揃ったら「迎えに行く」",
+    "awaiting_one_day_stay": "明日、拠点へ来て一日過ごす",
+    "not_appeared": "まだ現れていない",
+    "one_day_stay": "拠点で一日過ごしている",
+    "request": "材料を集めて「渡す」",
+    "resident": "住人として暮らしている"
+  },
+  "note": "最初の移民ミラのシナリオ（付録S）の正本。登場条件・お願いの数量・文面はここに置き、付録Hの数量・判定（木材×3＋古い釘×3、自動消費しない、期限・失敗なし）は変えない。一日滞在・移住判定・住人化はS.5の2（拡充）で接続する。",
+  "old_nails": {
+    "initial_count": 6,
+    "item_id": "old_nail",
+    "note": "猟師小屋の周囲に最初から6個（data/initial_resources.json）。お願い中に在庫＋未採取が3個を下回ったら、翌朝に不足分を小屋の周囲へ補充する。",
+    "replenish_below_total": 3,
+    "replenish_minute": 360
+  },
+  "request": {
+    "auto_consume": false,
+    "item_names": {
+      "old_nail": "古い釘",
+      "wood": "木材"
+    },
+    "items": {
+      "old_nail": 3,
+      "wood": 3
+    }
+  },
+  "spec_version": "1.24",
+  "state_labels": {
+    "awaiting_meeting": "出会い待ち",
+    "awaiting_migration": "移住待ち",
+    "awaiting_one_day_stay": "一日滞在待ち",
+    "not_appeared": "未登場",
+    "one_day_stay": "滞在中",
+    "request": "お願い中",
+    "resident": "住人"
+  },
+  "states": [
+    "not_appeared",
+    "awaiting_meeting",
+    "request",
+    "awaiting_one_day_stay",
+    "one_day_stay",
+    "awaiting_migration",
+    "resident"
+  ]
+}

@@ -46,6 +46,8 @@ func _draw() -> void:
 			_draw_clay()
 		"berries":
 			_draw_berries()
+		"old_nail":
+			_draw_old_nail()
 	_draw_amount_badge()
 
 func _draw_amount_badge() -> void:
@@ -218,3 +220,25 @@ func _draw_berries() -> void:
 		draw_circle(p, 2.7, Color("a94f67"))
 		draw_circle(p + Vector2(2.6, 2.2), 2.3, Color("bd6075"))
 		draw_circle(p + Vector2(-0.8, -0.9), 0.9, Color("e8b7c2"))
+
+## 古い釘（付録S.2）：地面に落ちた数本の釘。道具なしで拾える。
+func _draw_old_nail() -> void:
+	_shadow(Vector2(0, 10), 12, 3.4)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _seed()
+	for i in range(4):
+		var start := Vector2(rng.randf_range(-10, 2), rng.randf_range(-2, 8))
+		var angle := rng.randf_range(-0.7, 0.7)
+		var tip := start + Vector2(cos(angle), sin(angle)) * 13.0
+		draw_line(start, tip, Color("7d7f7a"), 2.2)
+		draw_line(start + Vector2(0, -0.8), tip + Vector2(0, -0.8),
+			Color("b9bcb4"), 1.0)
+		# 釘の頭
+		var head_dir := Vector2(-sin(angle), cos(angle)) * 3.0
+		draw_line(start - head_dir, start + head_dir, Color("5d5f5a"), 2.6)
+	# きらりと光る点（見つけやすさのため）
+	var sparkle := Vector2(7, -4)
+	draw_line(sparkle + Vector2(-4, 0), sparkle + Vector2(4, 0),
+		Color(1, 1, 1, 0.85), 1.4)
+	draw_line(sparkle + Vector2(0, -4), sparkle + Vector2(0, 4),
+		Color(1, 1, 1, 0.85), 1.4)

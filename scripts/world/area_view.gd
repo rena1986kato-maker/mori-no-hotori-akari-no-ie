@@ -496,12 +496,53 @@ func harvest_one(resource_id: String, day_index: int = 0) -> Dictionary:
 	if remaining == 0:
 		var tile: Array = resource["tile"]
 		var cell := Vector2i(int(tile[0]), int(tile[1]))
-		resource["respawn_at_day"] = day_index + int(resource.get("respawn_days", 0))
+		# One-off pickups (old nails, appendix S.2) never respawn on
+		# their own; the scenario replenishes them when needed.
+		resource["respawn_at_day"] = -1 if bool(resource.get("no_respawn", false)) \
+			else day_index + int(resource.get("respawn_days", 0))
 		_resource_cells.erase(cell)
 		_blocked_resource_cells.erase(cell)
 		_astar.set_point_solid(cell, _building_blocks(cell))
 	state_changed.emit()
 	return {"item_id": str(resource.get("item_id", "")), "name": str(resource.get("name", "")), "amount": 1, "remaining": remaining}
+
+## Total unharvested amount of one item across all its spots.
+func total_resource_amount(item_id: String) -> int:
+	var total := 0
+	for resource in _resources:
+		if str(resource.get("item_id", "")) == item_id:
+			total += int(resource.get("amount", 0))
+	return total
+
+
+## Put `count` of an item back onto its (depleted) spots, up to each
+## spot's max_amount. Used for the old-nail replenishment (S.2).
+## Returns how many were actually added.
+func add_resource_amount(item_id: String, count: int) -> int:
+	var added := 0
+	for resource in _resources:
+		if added >= count:
+			break
+		if str(resource.get("item_id", "")) != item_id:
+			continue
+		var amount := int(resource.get("amount", 0))
+		var room := int(resource.get("max_amount", amount)) - amount
+		if room <= 0:
+			continue
+		var put := mini(room, count - added)
+		resource["amount"] = amount + put
+		resource["respawn_at_day"] = -1
+		var tile: Array = resource["tile"]
+		_resource_cells[Vector2i(int(tile[0]), int(tile[1]))] = \
+			str(resource.get("id", ""))
+		var marker: Node2D = _markers.get(str(resource.get("id", "")))
+		if is_instance_valid(marker):
+			marker.update_amount(amount + put)
+		added += put
+	if added > 0:
+		state_changed.emit()
+	return added
+
 
 func get_building_at(local_position: Vector2) -> Dictionary:
 	var cell := world_to_tile(local_position)

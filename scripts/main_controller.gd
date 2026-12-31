@@ -14,6 +14,8 @@ const ConstructionSystemScript = preload("res://scripts/construction/constructio
 const AutonomySystemScript = preload("res://scripts/simulation/autonomy_system.gd")
 const MiraSystemScript = preload("res://scripts/simulation/mira_system.gd")
 const MiraScript = preload("res://scripts/actors/mira.gd")
+const MerchantRitaSystemScript = preload("res://scripts/simulation/merchant_rita_system.gd")
+const MerchantRitaScript = preload("res://scripts/actors/merchant_rita.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -57,6 +59,18 @@ var _inventory: Dictionary = {
 	"stone_material": 0,
 	"torch": 0,
 	"old_nail": 0,
+	# Trade goods bought from Rita (appendix K/T.2). Shown in the
+	# inventory only while at least one is held.
+	"soil_potato_seed": 0,
+	"greens_seed": 0,
+	"pumpkin_seed": 0,
+	"akane_root_seed": 0,
+	"wheat_seed": 0,
+	"beans_seed": 0,
+	"salt": 0,
+	"sugar": 0,
+	"iron_ore": 0,
+	"cloth": 0,
 }
 var _pending_resource_id: String = ""
 var _harvest_orders: Array[Dictionary] = []
@@ -112,6 +126,18 @@ var _mira_panel_text: String = ""
 var _accept_immigrants: bool = true
 var _accept_immigrants_toggle: CheckBox
 var _mira_cell: Vector2i = Vector2i(39, 75)
+# Merchant Rita (appendix K/T.1-T.2): state lives in
+# _world_extras["merchant_rita"], money in _world_extras["money"];
+# the basket is panel-local and discarded at 18:00 (T.1).
+var _rita = MerchantRitaSystemScript.new()
+var _rita_node: Node2D
+var _mini_rita_node: Node2D
+var _rita_panel: PanelContainer
+var _rita_panel_box: VBoxContainer
+var _rita_panel_text: String = ""
+var _rita_basket_buy: Dictionary = {}
+var _rita_basket_sell: Dictionary = {}
+var _rita_cell: Vector2i = Vector2i(39, 75)
 var _saves = SaveSystemScript.new()
 var _title_layer: CanvasLayer
 var _title_screen: Control
@@ -168,6 +194,7 @@ func _ready() -> void:
 	_update_needs_display()
 	_refresh_mira_presence()
 	_refresh_mira_panel()
+	_refresh_rita_presence()
 	_build_title_screen()
 
 func _load_simulation_config() -> void:
@@ -182,6 +209,7 @@ func _load_simulation_config() -> void:
 	_clock.configure(data.get("clock", {}))
 	_autonomy.load_config()
 	_mira.load_config()
+	_rita.load_config()
 	var saved_settings: Dictionary = _saves.load_settings()
 	_accept_immigrants = bool(saved_settings.get("accept_immigrants", true))
 	_auto_craft_enabled = bool(saved_settings.get("auto_craft_enabled",
@@ -249,6 +277,16 @@ func _build_world_views() -> void:
 	_mini_mira_node.z_index = 4
 	_mini_mira_node.set_script(MiraScript)
 	_mini_area.add_child(_mini_mira_node)
+	_rita_node = Node2D.new()
+	_rita_node.name = "MerchantRita"
+	_rita_node.z_index = 4
+	_rita_node.set_script(MerchantRitaScript)
+	area_view.add_child(_rita_node)
+	_mini_rita_node = Node2D.new()
+	_mini_rita_node.name = "MerchantRitaMirror"
+	_mini_rita_node.z_index = 4
+	_mini_rita_node.set_script(MerchantRitaScript)
+	_mini_area.add_child(_mini_rita_node)
 	_mini_camera = Camera2D.new()
 	_mini_camera.name = "FieldCamera"
 	_mini_camera.zoom = Vector2(0.58, 0.58)
@@ -520,6 +558,7 @@ func _build_hud() -> void:
 	mini_stack.add_child(_mini_container)
 	_build_notification_panel(canvas)
 	_build_mira_panel(canvas)
+	_build_rita_panel(canvas)
 	_build_hud_toolbar(canvas)
 	_build_goal_card(canvas)
 	_build_help_panel(canvas)
@@ -862,6 +901,7 @@ func _process(delta: float) -> void:
 		# after an evening order, S.1).
 		if advanced_minutes > 0:
 			check_mira_events()
+			check_rita_events()
 		_dispatch_mira_action()
 		# Construction (Q.2/Q.3): the resident carries and builds
 		# when no harvest order or escape move claims them; sleep
@@ -1946,6 +1986,368 @@ func _refresh_mira_panel() -> void:
 	_mira_panel_text = "\n".join(lines)
 
 
+## --- Merchant Rita: visits and trade (appendix K / T.1-T.2) ---
+
+## Merchant state, stored in the save's merchant_rita section
+## (T.6). The returned dictionary is the stored one; mutate in place.
+func _rita_state() -> Dictionary:
+	if _rita.config.is_empty():
+		_rita.load_config()
+	var normalized := _rita.normalize_state(
+		_world_extras.get("merchant_rita", {}))
+	_world_extras["merchant_rita"] = normalized
+	return normalized
+
+
+func get_rita_state() -> Dictionary:
+	return _rita_state().duplicate(true)
+
+
+func get_money_copper() -> int:
+	var money = _world_extras.get("money", {})
+	if money is Dictionary:
+		return int(money.get("copper", _rita.starting_copper()))
+	return _rita.starting_copper()
+
+
+func _set_money_copper(amount: int) -> void:
+	_world_extras["money"] = {"copper": maxi(amount, 0)}
+
+
+func is_rita_present() -> bool:
+	return _rita.is_present(_clock.total_day_index,
+		_clock.minute_of_day)
+
+
+func rita_cell() -> Vector2i:
+	return _rita_cell
+
+
+func _yona_resident() -> bool:
+	var immigrants = _world_extras.get("immigrants", {})
+	if immigrants is Dictionary:
+		var yona = immigrants.get("yona", {})
+		if yona is Dictionary:
+			return str(yona.get("state", "")) == "resident"
+	return false
+
+
+## Mirror Rita and her cart into both views (T.1). When Mira is
+## standing at the beast-trail entrance, Rita shifts one tile aside.
+func _refresh_rita_presence() -> void:
+	_rita_cell = _rita.cell()
+	if is_mira_present() and _mira_cell == _rita_cell:
+		_rita_cell = _rita_cell + Vector2i(-1, 0)
+	var center: Vector2 = area_view.tile_center(_rita_cell)
+	for node in [_rita_node, _mini_rita_node]:
+		if not is_instance_valid(node):
+			continue
+		node.position = center
+		node.call("set_present", is_rita_present())
+
+
+func _rita_at(local_position: Vector2) -> bool:
+	if not is_rita_present():
+		return false
+	var center: Vector2 = area_view.tile_center(_rita_cell)
+	return center.distance_to(local_position) <= 40.0
+
+
+## Time-driven visit events (T.1): stock the cart on the visit day,
+## the eve notice at 18:00 the day before, the arrival notice at
+## 9:00, and closing the panel (basket discarded) at 18:00.
+func check_rita_events() -> void:
+	var state := _rita_state()
+	var today: int = _clock.total_day_index
+	var minute: int = _clock.minute_of_day
+	if _rita.is_visit_day(today) \
+			and int(state.get("current_visit_day", -1)) != today:
+		state["current_visit_day"] = today
+		state["visit_count"] = int(state.get("visit_count", 0)) + 1
+		state["stock_remaining"] = _rita.visit_stock(today,
+			int(state.get("orders_delivered", 0)), _yona_resident())
+		state["buyback_total_copper"] = 0
+		_rita_basket_buy = {}
+		_rita_basket_sell = {}
+	var tomorrow := today + 1
+	if _rita.is_visit_day(tomorrow) \
+			and minute >= int(_rita.visit.get("eve_notice_minute", 1080)) \
+			and int(state.get("eve_notice_for_day", -1)) != tomorrow:
+		state["eve_notice_for_day"] = tomorrow
+		add_notification(
+			str(_rita.visit.get("notification_kind", "info")),
+			_rita.message("eve_notice", "明日、リタが来る"))
+	if is_rita_present() \
+			and int(state.get("arrival_notice_for_day", -1)) != today:
+		state["arrival_notice_for_day"] = today
+		add_notification(
+			str(_rita.visit.get("notification_kind", "info")),
+			_rita.message("arrival_notice",
+				"リタが獣道の入口に荷車を置いた。"))
+	if not is_rita_present() and is_rita_panel_visible():
+		close_rita_panel()
+		_rita_basket_buy = {}
+		_rita_basket_sell = {}
+	_refresh_rita_presence()
+	if is_rita_panel_visible():
+		_refresh_rita_panel()
+
+
+func _build_rita_panel(canvas: CanvasLayer) -> void:
+	_rita_panel = PanelContainer.new()
+	_rita_panel.name = "RitaTradePanel"
+	_rita_panel.position = Vector2(420, 60)
+	_rita_panel.custom_minimum_size = Vector2(440, 600)
+	_rita_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_rita_panel.add_theme_stylebox_override("panel", _panel_style())
+	_rita_panel.visible = false
+	canvas.add_child(_rita_panel)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(412, 572)
+	_rita_panel.add_child(scroll)
+	_rita_panel_box = VBoxContainer.new()
+	_rita_panel_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_rita_panel_box.add_theme_constant_override("separation", 6)
+	scroll.add_child(_rita_panel_box)
+
+
+func open_rita_panel() -> void:
+	if not is_rita_present():
+		return
+	_refresh_rita_panel()
+	if is_instance_valid(_rita_panel):
+		_rita_panel.visible = true
+
+
+func close_rita_panel() -> void:
+	if is_instance_valid(_rita_panel):
+		_rita_panel.visible = false
+
+
+func is_rita_panel_visible() -> bool:
+	return is_instance_valid(_rita_panel) and _rita_panel.visible
+
+
+func rita_panel_text() -> String:
+	return _rita_panel_text
+
+
+func get_rita_basket() -> Dictionary:
+	return {
+		"buy": _rita_basket_buy.duplicate(true),
+		"sell": _rita_basket_sell.duplicate(true),
+	}
+
+
+## Set one basket row, clamped to the cart stock / sellable count
+## (reserve excluded). Zero removes the row.
+func set_rita_basket_buy(item_id: String, count: int) -> void:
+	var stock: Dictionary = _rita_state().get("stock_remaining", {})
+	var clamped := clampi(count, 0, int(stock.get(item_id, 0)))
+	if clamped <= 0:
+		_rita_basket_buy.erase(item_id)
+	else:
+		_rita_basket_buy[item_id] = clamped
+	_refresh_rita_panel()
+
+
+func set_rita_basket_sell(item_id: String, count: int) -> void:
+	var sellable := _rita.sellable_counts(_inventory,
+		get_reserve_settings())
+	var clamped := clampi(count, 0, int(sellable.get(item_id, 0)))
+	if clamped <= 0:
+		_rita_basket_sell.erase(item_id)
+	else:
+		_rita_basket_sell[item_id] = clamped
+	_refresh_rita_panel()
+
+
+func rita_basket_evaluation() -> Dictionary:
+	var state := _rita_state()
+	return _rita.evaluate_basket(_rita_basket_buy, _rita_basket_sell,
+		_inventory, get_reserve_settings(), get_money_copper(),
+		state.get("stock_remaining", {}),
+		int(state.get("buyback_total_copper", 0)))
+
+
+## Confirm the basket as one atomic trade (T.2): inventory, money,
+## remaining stock, buyback total and trade count move together,
+## then autosave. Refused baskets change nothing.
+func confirm_rita_trade() -> bool:
+	if not is_rita_present():
+		return false
+	var evaluation := rita_basket_evaluation()
+	if not bool(evaluation.get("ok", false)):
+		_refresh_rita_panel()
+		return false
+	var state := _rita_state()
+	var stock: Dictionary = state.get("stock_remaining", {})
+	for item_id in _rita_basket_buy:
+		var count := int(_rita_basket_buy[item_id])
+		_inventory[str(item_id)] = int(
+			_inventory.get(str(item_id), 0)) + count
+		stock[str(item_id)] = maxi(
+			int(stock.get(str(item_id), 0)) - count, 0)
+	for item_id in _rita_basket_sell:
+		var count := int(_rita_basket_sell[item_id])
+		_inventory[str(item_id)] = maxi(
+			int(_inventory.get(str(item_id), 0)) - count, 0)
+	state["stock_remaining"] = stock
+	state["buyback_total_copper"] = int(
+		evaluation.get("buyback_after", 0))
+	state["trade_count"] = int(state.get("trade_count", 0)) + 1
+	_set_money_copper(int(evaluation.get("money_after", 0)))
+	_rita_basket_buy = {}
+	_rita_basket_sell = {}
+	add_notification("info", _rita.message("trade_done",
+		"リタと取引した。差額%d枚、所持金は銅貨%d枚。") % [
+		int(evaluation.get("diff", 0)), get_money_copper()])
+	_refresh_inventory()
+	_refresh_rita_panel()
+	autosave_now("rita_trade")
+	return true
+
+
+func _rita_panel_label(text: String, size: int = 13,
+		color: Color = Color("ece1c8")) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_style_label(label, size, color)
+	_rita_panel_box.add_child(label)
+	return label
+
+
+func _rita_basket_row(label_text: String, count: int,
+		on_minus: Callable, on_plus: Callable,
+		plus_disabled: bool) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	var label := Label.new()
+	label.text = label_text
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_label(label, 13)
+	row.add_child(label)
+	var minus := Button.new()
+	minus.text = "−"
+	minus.disabled = count <= 0
+	_style_button(minus)
+	minus.pressed.connect(on_minus)
+	row.add_child(minus)
+	var count_label := Label.new()
+	count_label.text = str(count)
+	count_label.custom_minimum_size = Vector2(28, 0)
+	count_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_style_label(count_label, 14, Color("f5d9a0"))
+	row.add_child(count_label)
+	var plus := Button.new()
+	plus.text = "＋"
+	plus.disabled = plus_disabled
+	_style_button(plus)
+	plus.pressed.connect(on_plus)
+	row.add_child(plus)
+	_rita_panel_box.add_child(row)
+
+
+## Trade panel (T.2): buy rows with remaining stock, sell rows
+## (reserve excluded), basket totals and money after, in one view.
+func _refresh_rita_panel() -> void:
+	if not is_instance_valid(_rita_panel_box):
+		return
+	for child in _rita_panel_box.get_children():
+		_rita_panel_box.remove_child(child)
+		child.queue_free()
+	var state := _rita_state()
+	var stock: Dictionary = state.get("stock_remaining", {})
+	var lines: Array[String] = []
+	var title := _rita.message("panel_title", "行商人リタとの取引")
+	lines.append(title)
+	_rita_panel_label(title, 16, Color("f5d9a0"))
+	var greeting := _rita.message("greeting", "")
+	lines.append(greeting)
+	_rita_panel_label(greeting, 12, Color("b8a888"))
+	var money_line := _rita.message("money", "所持金：銅貨%d枚") \
+		% get_money_copper()
+	lines.append(money_line)
+	_rita_panel_label(money_line, 14, Color("f5d9a0"))
+	_rita_panel_label(_rita.message("buy_title", "買う品"), 14,
+		Color("b8d9a0"))
+	for item in _rita.buy_items:
+		var item_id := str(item.get("id", ""))
+		if not stock.has(item_id):
+			continue
+		var count := int(_rita_basket_buy.get(item_id, 0))
+		var row_text := "%s　%d枚（%s）" % [str(item.get("name", item_id)),
+			int(item.get("price", 0)),
+			_rita.message("stock", "在庫%d") % int(stock[item_id])]
+		lines.append(row_text)
+		_rita_basket_row(row_text, count,
+			set_rita_basket_buy.bind(item_id, count - 1),
+			set_rita_basket_buy.bind(item_id, count + 1),
+			count >= int(stock[item_id]))
+	_rita_panel_label(_rita.message("sell_title", "売る品"), 14,
+		Color("b8d9a0"))
+	var sellable := _rita.sellable_counts(_inventory,
+		get_reserve_settings())
+	if sellable.is_empty():
+		var none_line := _rita.message("sell_none", "売れる品がない。")
+		lines.append(none_line)
+		_rita_panel_label(none_line, 12, Color("b8a888"))
+	for item in _rita.sell_items:
+		var item_id := str(item.get("id", ""))
+		if not sellable.has(item_id):
+			continue
+		var count := int(_rita_basket_sell.get(item_id, 0))
+		var row_text := "%s　%d枚（%s）" % [str(item.get("name", item_id)),
+			int(item.get("price", 0)),
+			_rita.message("owned", "所持%d") % int(sellable[item_id])]
+		lines.append(row_text)
+		_rita_basket_row(row_text, count,
+			set_rita_basket_sell.bind(item_id, count - 1),
+			set_rita_basket_sell.bind(item_id, count + 1),
+			count >= int(sellable[item_id]))
+	var evaluation := rita_basket_evaluation()
+	var basket_line := _rita.message("basket",
+		"籠：買う合計 %d枚 − 売る合計 %d枚 ＝ 差額 %d枚") % [
+		int(evaluation.get("buy_total", 0)),
+		int(evaluation.get("sell_total", 0)),
+		int(evaluation.get("diff", 0))]
+	lines.append(basket_line)
+	_rita_panel_label(basket_line, 14, Color("f5d9a0"))
+	var after_line := _rita.message("money_after",
+		"確定後の所持金：銅貨%d枚") % int(
+		evaluation.get("money_after", get_money_copper()))
+	lines.append(after_line)
+	_rita_panel_label(after_line, 13)
+	var reason := str(evaluation.get("reason", ""))
+	var reason_line := ""
+	match reason:
+		"empty":
+			reason_line = _rita.message("empty_basket", "籠が空だ。")
+		"shortage":
+			reason_line = _rita.message("shortage",
+				"銅貨が%d枚足りない。") % int(
+				evaluation.get("shortage", 0))
+		"cart_full":
+			reason_line = _rita.message("cart_full",
+				"荷車がいっぱい。")
+	if not reason_line.is_empty():
+		lines.append(reason_line)
+		_rita_panel_label(reason_line, 12, Color("f0c8a0"))
+	var confirm := Button.new()
+	confirm.text = _rita.message("confirm_button", "取引を確定する")
+	confirm.disabled = not bool(evaluation.get("ok", false))
+	_style_button(confirm)
+	confirm.pressed.connect(confirm_rita_trade)
+	_rita_panel_box.add_child(confirm)
+	var close := Button.new()
+	close.text = _rita.message("close_button", "閉じる")
+	_style_button(close)
+	close.pressed.connect(close_rita_panel)
+	_rita_panel_box.add_child(close)
+	_rita_panel_text = "\n".join(lines)
+
+
 func _update_clock_display() -> void:
 	_clock_label.text = "%s　%s\n%s　｜　表示: %s" % [
 		_clock.date_text(),
@@ -2073,6 +2475,7 @@ func _on_sleep_skip_pressed() -> void:
 	if _game_started:
 		autosave_now("morning_0600")
 		check_mira_events()
+		check_rita_events()
 
 func _on_recipe_pressed(recipe_id: String) -> void:
 	_selected_recipe_id = ""
@@ -2245,6 +2648,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if _mira_at(local_click):
 		open_mira_panel()
+		return
+	if _rita_at(local_click):
+		open_rita_panel()
 		return
 	var clicked_ghost: Dictionary = area_view.get_ghost_at(local_click)
 	if not clicked_ghost.is_empty():
@@ -3262,6 +3668,17 @@ func _refresh_inventory() -> void:
 		int(_inventory.get("stone_material", 0)),
 		int(_inventory.get("torch", 0)), int(_inventory.get("old_nail", 0))
 	]
+	_inventory_label.text += "\n" + _rita.message("money",
+		"所持金：銅貨%d枚") % get_money_copper()
+	var trade_parts: Array[String] = []
+	for entry in _rita.config.get("inventory_display", []):
+		var trade_id := str(entry.get("id", ""))
+		var held := int(_inventory.get(trade_id, 0))
+		if held >= 1:
+			trade_parts.append("%s %d" % [
+				str(entry.get("name", trade_id)), held])
+	if not trade_parts.is_empty():
+		_inventory_label.text += "\n　　　" + "　".join(trade_parts)
 	if bool(_mira_state().get("axe_sharpened", false)):
 		_inventory_label.text += "\n" + str(_mira.stay.get(
 			"axe_name_sharpened", "ガルドの斧（研いだ）")) \
@@ -3315,6 +3732,7 @@ func start_new_game() -> void:
 	_refresh_mira_presence()
 	_refresh_mira_panel()
 	check_mira_events()
+	check_rita_events()
 	_status_label.text = "森のほとりに着いた。素材をクリックして採取を指示しよう。"
 	_update_clock_display()
 
@@ -3342,6 +3760,7 @@ func load_from_slot(slot_id: String) -> bool:
 	# Appearance / replenishment that fell due while away, and a
 	# queued Mira order resumes walking (S.1/S.5).
 	check_mira_events()
+	check_rita_events()
 	_dispatch_mira_action()
 	_status_label.text = "ロードした。続きをどうぞ。"
 	_refresh_inventory()
@@ -3445,6 +3864,7 @@ func snapshot_world() -> Dictionary:
 		},
 	}
 	_mira_state()
+	_rita_state()
 	for key in _world_extras:
 		world[key] = _world_extras[key].duplicate(true) \
 			if _world_extras[key] is Dictionary or _world_extras[key] is Array \
@@ -3581,6 +4001,10 @@ func apply_world(world: Dictionary) -> void:
 		mira_state["last_nail_check_day"] = _clock.total_day_index
 	_refresh_mira_presence()
 	_refresh_mira_panel()
+	_rita_basket_buy = {}
+	_rita_basket_sell = {}
+	close_rita_panel()
+	_refresh_rita_presence()
 	_sync_reserve_ui()
 	_update_camera_targets()
 	_update_daylight()

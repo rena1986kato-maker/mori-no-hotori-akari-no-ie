@@ -1,95 +1,72 @@
 {
-  "source": "docs/森のほとり、灯りの家_詳細仕様書_v1.11.md 付録K",
-  "currency": {
-    "unit": "copper_coin",
-    "silver_coin_in_copper": 10,
-    "silver_is_display_only": true,
-    "starting_copper": 30
-  },
-  "rules": {
-    "fixed_prices": true,
-    "haggling": false,
-    "price_fluctuation": false,
-    "basket_offset_payment": true,
-    "barter_without_money": true,
-    "debt": false,
-    "sells_finished_tools": false,
-    "buyback_cap_copper_per_visit": 200,
-    "buyback_cap_winter_market": null,
-    "first_visit": "spring_day_3",
-    "visit_interval_days": 7,
-    "arrive_minute": 540,
-    "leave_minute": 1080,
-    "order_price_multiplier": 1.5,
-    "order_miss_penalty": false
-  },
+  "appendix": "T",
   "buy": [
     {
+      "available": "spring_day_3",
       "id": "soil_potato_seed",
       "name": "土芋の種（1袋）",
       "price": 10,
-      "stock": 2,
-      "available": "spring_day_3"
+      "stock": 2
     },
     {
+      "available": "spring_day_3",
       "id": "greens_seed",
       "name": "青菜の種（1袋）",
       "price": 10,
-      "stock": 2,
-      "available": "spring_day_3"
+      "stock": 2
     },
     {
+      "available": "summer_day_1",
       "id": "pumpkin_seed",
       "name": "かぼちゃの種（1袋）",
       "price": 15,
-      "stock": 2,
-      "available": "summer_day_1"
+      "stock": 2
     },
     {
+      "available": "autumn_day_1",
       "id": "akane_root_seed",
       "name": "あかね根の種（1袋）",
       "price": 15,
-      "stock": 2,
-      "available": "autumn_day_1"
+      "stock": 2
     },
     {
+      "available": "year2_spring_day_1_or_winter_with_yona",
       "id": "wheat_seed",
       "name": "麦の種（1袋）",
       "price": 30,
-      "stock": 2,
-      "available": "year2_spring_day_1_or_winter_with_yona"
+      "stock": 2
     },
     {
+      "available": "year2_spring_day_1_or_winter_with_yona",
       "id": "beans_seed",
       "name": "豆の種（1袋）",
       "price": 30,
-      "stock": 2,
-      "available": "year2_spring_day_1_or_winter_with_yona"
+      "stock": 2
     },
     {
       "id": "salt",
       "name": "塩",
       "price": 5,
-      "stock": 5,
       "seasonal_stock_multiplier": {
         "autumn": 2
-      }
+      },
+      "stock": 5
     },
     {
       "id": "sugar",
       "name": "砂糖",
+      "note": "リタのみ（任意の広がり）",
       "price": 8,
-      "stock": 3,
-      "note": "リタのみ（任意の広がり）"
+      "stock": 3
     },
     {
       "id": "wood",
       "name": "木材（補填）",
       "price": 2,
-      "stock": 10,
       "seasonal_stock_multiplier": {
         "winter": 2
-      }
+      },
+      "stock": 10
     },
     {
       "id": "stone",
@@ -104,20 +81,113 @@
       "stock": 10
     },
     {
+      "available": "autumn_or_after_2_orders",
       "id": "iron_ore",
       "name": "鉄鉱石",
       "price": 12,
-      "stock": 3,
-      "available": "autumn_or_after_2_orders"
+      "stock": 3
     },
     {
+      "available": "winter",
       "id": "cloth",
       "name": "布",
       "price": 10,
-      "stock": 3,
-      "available": "winter"
+      "stock": 3
     }
   ],
+  "currency": {
+    "silver_coin_in_copper": 10,
+    "silver_is_display_only": true,
+    "starting_copper": 30,
+    "unit": "copper_coin"
+  },
+  "inventory_display": [
+    {
+      "id": "soil_potato_seed",
+      "name": "土芋の種"
+    },
+    {
+      "id": "greens_seed",
+      "name": "青菜の種"
+    },
+    {
+      "id": "pumpkin_seed",
+      "name": "かぼちゃの種"
+    },
+    {
+      "id": "akane_root_seed",
+      "name": "あかね根の種"
+    },
+    {
+      "id": "wheat_seed",
+      "name": "麦の種"
+    },
+    {
+      "id": "beans_seed",
+      "name": "豆の種"
+    },
+    {
+      "id": "salt",
+      "name": "塩"
+    },
+    {
+      "id": "sugar",
+      "name": "砂糖"
+    },
+    {
+      "id": "iron_ore",
+      "name": "鉄鉱石"
+    },
+    {
+      "id": "cloth",
+      "name": "布"
+    }
+  ],
+  "merchant": {
+    "age": 26,
+    "id": "rita",
+    "job": "行商人",
+    "name": "リタ"
+  },
+  "messages": {
+    "arrival_notice": "リタが獣道の入口に荷車を置いた。クリックで取引できる。",
+    "basket": "籠：買う合計 %d枚 − 売る合計 %d枚 ＝ 差額 %d枚",
+    "bubble": "いい品、あるよ",
+    "buy_title": "買う品（リタの荷車）",
+    "cart_full": "荷車がいっぱい（買い取り上限は1回の来訪で200枚まで）。",
+    "close_button": "閉じる",
+    "confirm_button": "取引を確定する",
+    "empty_basket": "籠が空だ。買う品か売る品を選ぼう。",
+    "eve_notice": "明日、リタが来る",
+    "greeting": "やあ、いい品を持ってきたよ。籠で相殺できるから、お金がなくても大丈夫。",
+    "money": "所持金：銅貨%d枚",
+    "money_after": "確定後の所持金：銅貨%d枚",
+    "owned": "所持%d",
+    "panel_title": "行商人リタとの取引",
+    "sell_none": "売れる品が今はない。",
+    "sell_title": "売る品（取り置き分は除く）",
+    "shortage": "銅貨が%d枚足りない。品を減らすか、売る品を足そう。",
+    "stock": "在庫%d",
+    "trade_done": "リタと取引した。差額%d枚、所持金は銅貨%d枚。"
+  },
+  "note": "行商人リタの来訪と取引（付録K・T）の正本。価格・在庫・買い取り上限・来訪間隔と文面はここに置く。注文（T.3）は拡充で接続する。",
+  "rules": {
+    "arrive_minute": 540,
+    "barter_without_money": true,
+    "basket_offset_payment": true,
+    "buyback_cap_copper_per_visit": 200,
+    "buyback_cap_winter_market": null,
+    "debt": false,
+    "first_visit": "spring_day_3",
+    "fixed_prices": true,
+    "haggling": false,
+    "leave_minute": 1080,
+    "order_miss_penalty": false,
+    "order_price_multiplier": 1.5,
+    "price_fluctuation": false,
+    "sells_finished_tools": false,
+    "visit_interval_days": 7
+  },
   "sell": [
     {
       "id": "wood",
@@ -204,5 +274,20 @@
       "name": "魔物の素材",
       "price": 15
     }
-  ]
+  ],
+  "source": "docs/森のほとり、灯りの家_詳細仕様書_v1.28.md 付録K・T",
+  "spec_version": "1.28",
+  "visit": {
+    "arrive_minute": 540,
+    "cell": [
+      39,
+      75
+    ],
+    "eve_notice_minute": 1080,
+    "first_day_index": 2,
+    "interval_days": 7,
+    "leave_minute": 1080,
+    "notification_kind": "info",
+    "place_name": "獣道の入口"
+  }
 }

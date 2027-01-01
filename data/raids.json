@@ -1,0 +1,190 @@
+{
+  "source": "詳細仕様書v1.36付録V.3・V.5の2（襲撃の拡充）。頻度・脅威度・防衛値・被害は第2部8章の決定値を変えず、数値と文面の正本はここに置く。",
+  "schedule": {
+    "first_raid_season_start_day": 28,
+    "first_raid_offset_min_days": 6,
+    "first_raid_offset_span_days": 8,
+    "omen_minute": 1080,
+    "raid_minute_min": 0,
+    "raid_minute_span": 241,
+    "report_minute": 360,
+    "interval_days": {
+      "summer": [
+        12,
+        16
+      ],
+      "autumn": [
+        8,
+        12
+      ],
+      "winter": [
+        12,
+        16
+      ],
+      "spring": [
+        7,
+        14
+      ],
+      "year2_plus": [
+        7,
+        14
+      ]
+    },
+    "threat": {
+      "first": 1,
+      "summer": [
+        1,
+        1
+      ],
+      "autumn": [
+        1,
+        2
+      ],
+      "winter": [
+        2,
+        2
+      ],
+      "spring": [
+        2,
+        3
+      ],
+      "year2_plus": [
+        2,
+        3
+      ],
+      "wealth_cap_thresholds": [
+        {
+          "min_wealth": 120,
+          "cap": 3
+        },
+        {
+          "min_wealth": 0,
+          "cap": 2
+        }
+      ]
+    }
+  },
+  "defense": {
+    "fence_enclosed": 2.0,
+    "fence_partial": 1.0,
+    "campfire": 1.0,
+    "campfire_firewood_item": "wood",
+    "campfire_firewood_count": 2,
+    "ward_lamp_each": 2.0,
+    "ward_lamp_cap": 2.0,
+    "watchtower": 1.0,
+    "watchtower_energy_cost": 5.0,
+    "protagonist": 1.0,
+    "resident_each": 0.5,
+    "dog": 1.0,
+    "solo_equipment_multiplier": 1.5
+  },
+  "outcome": {
+    "full_min_diff": 1.0,
+    "damage_max_diff": -1.0,
+    "skirmish_fences_broken": 1,
+    "skirmish_food_max": 5,
+    "damage_fences_broken": 2,
+    "damage_loot_max": 15,
+    "monster_material_item": "monster_material",
+    "monster_material_count": 1,
+    "food_items": [
+      "berries",
+      "preserved_food",
+      "mushroom"
+    ],
+    "material_items": [
+      "wood",
+      "branch",
+      "stone",
+      "grass",
+      "clay",
+      "plank",
+      "stone_material",
+      "rope",
+      "cloth",
+      "salt",
+      "sugar",
+      "iron_ore",
+      "herb",
+      "medicinal_herb",
+      "old_nail",
+      "torch"
+    ]
+  },
+  "repair": {
+    "costs": {
+      "branch": 4,
+      "rope": 1
+    },
+    "minutes": 60,
+    "start_minute": 360
+  },
+  "item_names": {
+    "wood": "木材",
+    "branch": "枝",
+    "stone": "石",
+    "grass": "草",
+    "clay": "粘土",
+    "berries": "木の実",
+    "plank": "板材",
+    "stone_material": "石材",
+    "torch": "松明",
+    "old_nail": "古い釘",
+    "rope": "縄",
+    "cloth": "布",
+    "salt": "塩",
+    "sugar": "砂糖",
+    "iron_ore": "鉄鉱石",
+    "herb": "薬草",
+    "medicinal_herb": "薬草",
+    "mushroom": "きのこ",
+    "preserved_food": "保存食",
+    "monster_material": "魔物の素材",
+    "charcoal": "炭",
+    "iron_ingot": "鉄インゴット",
+    "lantern": "ランタン"
+  },
+  "messages": {
+    "toggle_label": "襲撃が来る",
+    "toggle_tooltip": "外すと予兆も襲撃もなくなる（全体設定）。他の暮らしには影響しない",
+    "panel_button": "備えを見る（防衛値）",
+    "omen": "森の様子がおかしい。今夜、魔物が近づくかもしれない。備えを見直そう。",
+    "omen_bubble": "森の様子がおかしい…今夜は気をつけよう。",
+    "firewood_short": "焚き火を夜通し焚く薪（木材×2）が足りない。今夜の防衛値が下がる。",
+    "full_bubble": "追い払った！",
+    "full_report": "昨夜の襲撃は追い払った。被害はない。魔物の素材を拾った。",
+    "skirmish_fence_report": "昨夜、小競り合いがあった。柵が%dか所壊れた。住人はみんな無事だ。",
+    "skirmish_food_report": "昨夜、小競り合いがあった。食料を%d個持っていかれた。住人はみんな無事だ。",
+    "skirmish_report": "昨夜、小競り合いがあったが、大きな被害はない。住人はみんな無事だ。",
+    "damage_report": "昨夜、襲撃の被害があった。柵の破損%dか所、奪われた品%d個。住人は屋内に避難して無事だ。",
+    "loot_detail": "奪われた品：%s",
+    "repair_started": "壊れた柵の修理を始めた。",
+    "repair_done": "壊れた柵を修理した。",
+    "repair_shortage": "壊れた柵を直す材料（枝×4、縄×1）が足りない。",
+    "panel_title": "備え（防衛値）",
+    "panel_off": "襲撃はOFFになっている。予兆も襲撃も来ない。",
+    "panel_next": "次の襲撃はまだ先のようだ。備えを整えておこう。",
+    "panel_omen": "今夜、脅威度%dの襲撃が来そうだ。",
+    "panel_total": "防衛値の合計：%.1f",
+    "panel_fence_enclosed": "柵で囲まれている：+2.0",
+    "panel_fence_partial": "柵がある（囲みは不完全）：+1.0",
+    "panel_fence_none": "柵がない：+0.0（柵で囲むと+2.0）",
+    "panel_campfire": "焚き火を夜通し焚く：+1.0（薪に木材×2）",
+    "panel_campfire_short": "焚き火はあるが薪（木材×2）が足りない：+0.0",
+    "panel_campfire_none": "焚き火がない：+0.0",
+    "panel_ward_lamp": "魔除けの灯り%d基：+%.1f（上限+2.0）",
+    "panel_ward_lamp_none": "魔除けの灯りがない：+0.0（置くと+2.0）",
+    "panel_watchtower": "見張り台で交代で見張る：+1.0（疲れが少し増える）",
+    "panel_watchtower_none": "見張り台がない：+0.0",
+    "panel_residents": "住人%d人（ガルド含む）：+%.1f",
+    "panel_dog": "犬が吠えて知らせる：+1.0",
+    "panel_solo": "一人の道：設備の防衛値×1.5",
+    "panel_broken": "壊れた柵が%dか所ある。材料があれば翌日から自動で修理する。",
+    "make_fence_button": "柵を作る",
+    "make_ward_lamp_button": "魔除けの灯りを作る",
+    "close_button": "閉じる",
+    "ward_lamp_locked": "魔除けの灯りの作り方は、旅人エルマに教わるか、冬の本格的な手仕事で身につく。",
+    "defense_panel_action": "備えを見る"
+  }
+}

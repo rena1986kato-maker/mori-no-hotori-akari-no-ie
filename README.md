@@ -173,3 +173,21 @@ shortcut at 5 buildings) are implemented; locked recipes show
 their reason in the instruction panel. Weather and unlock flags
 are saved in the world state; old saves read as clear today with
 day-based unlocks re-judged.
+
+Raids (spec v1.36 appendix V.5 step 2, `data/raids.json`,
+`scripts/simulation/raid_system.gd`, `tests/test_raids.gd`): no
+raids in year 1 spring; the first raid lands in summer at threat
+1, later raids follow the season interval with the next day and
+threat saved so a reload never re-rolls them. An omen notification
+the evening before opens the defence panel (fence enclosure with
+a walkable gate, all-night campfire burning 2 wood, ward lamps
+capped at +2, watchtower, residents, solo-path equipment x1.5).
+Damage is limited to broken fences and stock beyond the reserve;
+a full defence leaves monster material, broken fences are
+repaired automatically from the next morning when materials are
+at hand, and raids can be switched OFF in the global settings.
+Storm days, the lantern night and Rita / traveler visit days
+shift a raid to a later day. Fence, gate and watchtower recipes
+and the charcoal / iron ingot / lantern / ward lamp crafting
+chain are connected (the ward lamp needs Elma's teaching or
+winter handwork).

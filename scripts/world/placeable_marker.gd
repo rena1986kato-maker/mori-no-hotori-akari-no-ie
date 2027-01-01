@@ -48,6 +48,14 @@ func _draw() -> void:
 			_draw_grass_bed()
 		"bed":
 			_draw_bed()
+		"fence":
+			_draw_fence(false)
+		"gate":
+			_draw_fence(true)
+		"watchtower":
+			_draw_watchtower()
+		"ward_lamp":
+			_draw_ward_lamp()
 		_:
 			var fp := _footprint()
 			_shadow(Rect2(Vector2(2, 2), fp - Vector2(4, 4)))
@@ -395,3 +403,52 @@ func _draw_bed() -> void:
 	# 枕
 	draw_rect(Rect2(mattress.position + Vector2(2, 3), Vector2(12, mattress.size.y - 6)), Color("efe6d2"))
 	draw_rect(Rect2(mattress.position + Vector2(2, 3), Vector2(12, mattress.size.y - 6)), Color("c9bda2"), false, 1.4)
+
+
+# ---------- 襲撃の備え（付録V.3） ----------
+
+func _draw_fence(is_gate: bool) -> void:
+	var fp := _footprint()
+	_shadow(Rect2(Vector2(2, fp.y - 8), Vector2(fp.x - 4, 6)))
+	var wood := Color("7a5a38")
+	var dark := Color("5d4226")
+	# Two posts and two rails; a gate is lighter with a crossbar.
+	for px in [3.0, fp.x - 8.0]:
+		draw_rect(Rect2(px, 4, 5, fp.y - 6), dark)
+	for py in [9.0, fp.y - 13.0]:
+		draw_rect(Rect2(1, py, fp.x - 2, 4),
+			Color("a8845a") if is_gate else wood)
+	if is_gate:
+		draw_line(Vector2(4, 6), Vector2(fp.x - 4, fp.y - 8),
+			dark, 3.0)
+
+
+func _draw_watchtower() -> void:
+	var fp := _footprint()
+	_shadow(Rect2(Vector2(4, fp.y - 10), Vector2(fp.x - 8, 8)))
+	var wood := Color("7a5a38")
+	var dark := Color("5d4226")
+	# Four legs, a platform and a small roof.
+	for px in [fp.x * 0.18, fp.x * 0.74]:
+		draw_rect(Rect2(px, fp.y * 0.38, 6, fp.y * 0.58), dark)
+	draw_rect(Rect2(fp.x * 0.08, fp.y * 0.30, fp.x * 0.84, 8), wood)
+	draw_rect(Rect2(fp.x * 0.08, fp.y * 0.16, fp.x * 0.84, 5), wood)
+	var roof := PackedVector2Array([
+		Vector2(fp.x * 0.02, fp.y * 0.16),
+		Vector2(fp.x * 0.5, 2),
+		Vector2(fp.x * 0.98, fp.y * 0.16)])
+	draw_colored_polygon(roof, Color("8a4f35"))
+
+
+func _draw_ward_lamp() -> void:
+	var fp := _footprint()
+	_shadow(Rect2(Vector2(6, fp.y - 7), Vector2(fp.x - 12, 5)))
+	# A post with a warm lamp; the glow marks the ward.
+	draw_circle(Vector2(fp.x * 0.5, fp.y * 0.34), fp.x * 0.42,
+		Color(1.0, 0.82, 0.45, 0.22))
+	draw_rect(Rect2(fp.x * 0.5 - 2, fp.y * 0.34, 4, fp.y * 0.6),
+		Color("4c3a26"))
+	draw_rect(Rect2(fp.x * 0.5 - 6, fp.y * 0.16, 12, 13),
+		Color("3a3f4a"))
+	draw_circle(Vector2(fp.x * 0.5, fp.y * 0.16 + 6.5), 4.5,
+		Color("ffd98a"))

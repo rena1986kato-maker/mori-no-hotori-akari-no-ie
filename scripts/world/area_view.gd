@@ -328,6 +328,8 @@ func _building_blocks(cell: Vector2i, ignore_object_id: String = "") -> bool:
 	for object_data in _objects:
 		if str(object_data.get("id", "")) == ignore_object_id:
 			continue
+		if str(object_data.get("kind", "")) == "gate":
+			continue
 		var anchor_data: Array = object_data.get("anchor", [])
 		var size_data: Array = object_data.get("footprint", [])
 		if anchor_data.size() != 2 or size_data.size() != 2:
@@ -643,7 +645,8 @@ func place_object(recipe: Dictionary, anchor: Vector2i, ignore_ghost_id: String 
 	_add_object_marker(layer, object_data)
 	for y in range(anchor.y, anchor.y + int(size_data[1])):
 		for x in range(anchor.x, anchor.x + int(size_data[0])):
-			_astar.set_point_solid(Vector2i(x, y), true)
+			var cell := Vector2i(x, y)
+			_astar.set_point_solid(cell, not is_tile_walkable(cell))
 	state_changed.emit()
 	return true
 
@@ -771,6 +774,43 @@ func is_near_fire(cell: Vector2i, radius: int) -> bool:
 		if absi(cell.x - nearest_x) + absi(cell.y - nearest_y) <= radius:
 			return true
 	return false
+
+## Fence enclosure (appendix E / V.3): true when barrier cells
+## (fences and gates) together with water and rock close the
+## target in, so a flood fill from the map edge cannot reach
+## it. Gates count as closed here even though residents pass.
+func fence_encloses(barrier: Dictionary, target: Vector2i) -> bool:
+	if barrier.is_empty() or not is_tile_in_bounds(target):
+		return false
+	var visited: Dictionary = {}
+	var queue: Array[Vector2i] = []
+	for x in range(map_width):
+		for cell in [Vector2i(x, 0), Vector2i(x, map_height - 1)]:
+			if not visited.has(cell):
+				visited[cell] = true
+				queue.append(cell)
+	for y in range(map_height):
+		for cell in [Vector2i(0, y), Vector2i(map_width - 1, y)]:
+			if not visited.has(cell):
+				visited[cell] = true
+				queue.append(cell)
+	while not queue.is_empty():
+		var cell: Vector2i = queue.pop_back()
+		if cell == target:
+			return false
+		if barrier.has(cell):
+			continue
+		var tile_type: String = _tile_types[cell.y * map_width + cell.x]
+		if tile_type == "river" or tile_type == "rock":
+			continue
+		for offset in [Vector2i(1, 0), Vector2i(-1, 0),
+				Vector2i(0, 1), Vector2i(0, -1)]:
+			var next: Vector2i = cell + offset
+			if is_tile_in_bounds(next) and not visited.has(next):
+				visited[next] = true
+				queue.append(next)
+	return not visited.has(target)
+
 
 func get_building_snapshot() -> Array[Dictionary]:
 	return _buildings.duplicate(true)

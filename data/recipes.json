@@ -13,6 +13,13 @@
     { "id": "cloth", "name": "布を1枚作る", "kind": "material", "output_item": "cloth", "output_amount": 1, "costs": { "grass": 5 }, "unlock_id": "simple_handwork" },
     { "id": "drying_rack", "name": "干し棚", "kind": "placeable", "object_kind": "drying_rack", "footprint": [2, 1], "costs": { "branch": 6, "rope": 2 }, "unlock_id": "preserved_food" },
     { "id": "preserved_food", "name": "保存食を1個作る", "kind": "material", "output_item": "preserved_food", "output_amount": 1, "costs": { "berries": 3, "salt": 1 }, "unlock_id": "preserved_food", "requires_facility": "drying_rack", "requires_facility_name": "干し棚" },
-    { "id": "winter_clothes", "name": "冬服を1着作る", "kind": "material", "output_item": "winter_clothes", "output_amount": 1, "costs": { "cloth": 2, "rope": 1 }, "unlock_id": "winter_handwork" }
+    { "id": "winter_clothes", "name": "冬服を1着作る", "kind": "material", "output_item": "winter_clothes", "output_amount": 1, "costs": { "cloth": 2, "rope": 1 }, "unlock_id": "winter_handwork" },
+    { "id": "fence", "name": "柵（1区画）", "kind": "placeable", "object_kind": "fence", "footprint": [1, 1], "costs": { "branch": 4, "rope": 1 } },
+    { "id": "gate", "name": "門", "kind": "placeable", "object_kind": "gate", "footprint": [1, 1], "costs": { "plank": 2, "rope": 1 } },
+    { "id": "watchtower", "name": "見張り台", "kind": "placeable", "object_kind": "watchtower", "footprint": [3, 3], "costs": { "plank": 12, "rope": 4 } },
+    { "id": "charcoal", "name": "炭を1個作る", "kind": "material", "output_item": "charcoal", "output_amount": 1, "costs": { "wood": 2 }, "requires_facility": "stove", "requires_facility_name": "かまど" },
+    { "id": "iron_ingot", "name": "鉄インゴットを1個作る", "kind": "material", "output_item": "iron_ingot", "output_amount": 1, "costs": { "iron_ore": 2, "charcoal": 1 }, "requires_facility": "stove", "requires_facility_name": "かまど" },
+    { "id": "lantern", "name": "ランタンを1個作る", "kind": "material", "output_item": "lantern", "output_amount": 1, "costs": { "iron_ingot": 1, "cloth": 1 } },
+    { "id": "ward_lamp", "name": "魔除けの灯り", "kind": "placeable", "object_kind": "ward_lamp", "footprint": [1, 1], "costs": { "lantern": 1, "monster_material": 1 } }
   ]
 }

@@ -13,7 +13,11 @@
     "grass_bed": "furniture",
     "roof_repair": "small_building",
     "storage_box": "furniture",
-    "stove": "small_building"
+    "stove": "small_building",
+    "fence": "furniture",
+    "gate": "furniture",
+    "watchtower": "small_building",
+    "ward_lamp": "furniture"
   },
   "demolish_refund_percent": 50,
   "messages": {

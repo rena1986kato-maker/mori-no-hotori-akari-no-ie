@@ -1,5 +1,5 @@
 {
-  "source": "docs/森のほとり、灯りの家_詳細仕様書_v1.11.md 付録G",
+  "source": "docs/森のほとり、灯りの家_詳細仕様書_v1.30.md 付録G・U（v1.31で実装）",
   "rules": {
     "max_distance": 3,
     "total_areas_min": 12,
@@ -42,5 +42,289 @@
       "lookout",
       "signpost"
     ]
+  },
+  "graph": {
+    "total": 13,
+    "counts_by_distance": {
+      "0": 1,
+      "1": 3,
+      "2": 5,
+      "3": 4
+    },
+    "default_seed": 20270101,
+    "guaranteed": [
+      {
+        "kind": "bright_forest",
+        "distance": 1
+      },
+      {
+        "kind": "old_road",
+        "max_distance": 2
+      },
+      {
+        "kind": "ruined_field",
+        "max_distance": 2
+      },
+      {
+        "kind": "dark_forest",
+        "max_distance": 2
+      },
+      {
+        "kind": "cave",
+        "distance": 3
+      }
+    ],
+    "pools": {
+      "1": [
+        "bright_forest",
+        "grassland",
+        "riverside"
+      ],
+      "2": [
+        "grassland",
+        "riverside",
+        "rocky_mountain",
+        "dark_forest",
+        "ruined_village",
+        "old_road",
+        "ruined_field",
+        "hill"
+      ],
+      "3": [
+        "riverside",
+        "rocky_mountain",
+        "ruined_village",
+        "cave",
+        "marsh",
+        "hill"
+      ]
+    },
+    "initial_states": {
+      "base": "visited",
+      "bright_forest": "known"
+    },
+    "signpost_tile": [
+      39,
+      75
+    ]
+  },
+  "kinds": {
+    "base": {
+      "name": "猟師小屋の跡（拠点）",
+      "category": "拠点",
+      "materials": [
+        "木材",
+        "枝",
+        "石",
+        "草",
+        "粘土"
+      ],
+      "spots": []
+    },
+    "bright_forest": {
+      "name": "明るい林",
+      "category": "採取",
+      "materials": [
+        "木材",
+        "枝",
+        "きのこ",
+        "木の実"
+      ],
+      "spots": [
+        {
+          "item": "wood",
+          "amount": 30
+        },
+        {
+          "item": "branch",
+          "amount": 20
+        },
+        {
+          "item": "berries",
+          "amount": 12
+        }
+      ]
+    },
+    "grassland": {
+      "name": "草原",
+      "category": "採取",
+      "materials": [
+        "草",
+        "薬草",
+        "花",
+        "粘土"
+      ],
+      "spots": [
+        {
+          "item": "grass",
+          "amount": 30
+        },
+        {
+          "item": "clay",
+          "amount": 12
+        }
+      ]
+    },
+    "riverside": {
+      "name": "川辺・湖畔",
+      "category": "採取",
+      "materials": [
+        "魚",
+        "葦",
+        "粘土",
+        "砂"
+      ],
+      "spots": [
+        {
+          "item": "clay",
+          "amount": 16
+        },
+        {
+          "item": "grass",
+          "amount": 12
+        }
+      ]
+    },
+    "rocky_mountain": {
+      "name": "岩山・崖",
+      "category": "採取",
+      "materials": [
+        "石",
+        "鉄鉱石",
+        "塩"
+      ],
+      "spots": [
+        {
+          "item": "stone",
+          "amount": 30,
+          "regenerates": true
+        }
+      ]
+    },
+    "dark_forest": {
+      "name": "暗い森",
+      "category": "危険・採取",
+      "danger": true,
+      "materials": [
+        "良質な木材",
+        "薬草"
+      ],
+      "spots": [
+        {
+          "item": "wood",
+          "amount": 24
+        }
+      ]
+    },
+    "ruined_village": {
+      "name": "廃村跡",
+      "category": "探索・物語",
+      "materials": [
+        "古い道具",
+        "家具",
+        "記録"
+      ],
+      "spots": [
+        {
+          "item": "old_nail",
+          "amount": 8
+        }
+      ]
+    },
+    "old_road": {
+      "name": "旧街道・宿場跡",
+      "category": "交流",
+      "materials": [
+        "行商人",
+        "旅人",
+        "移民候補"
+      ],
+      "spots": [
+        {
+          "item": "stone",
+          "amount": 10
+        }
+      ]
+    },
+    "ruined_field": {
+      "name": "荒れた畑の跡",
+      "category": "農業拡張",
+      "materials": [
+        "畑適地",
+        "草"
+      ],
+      "spots": [
+        {
+          "item": "grass",
+          "amount": 20
+        }
+      ]
+    },
+    "hill": {
+      "name": "丘陵・見晴らし台",
+      "category": "景観・行事",
+      "materials": [
+        "草",
+        "花"
+      ],
+      "spots": [
+        {
+          "item": "grass",
+          "amount": 14
+        }
+      ]
+    },
+    "cave": {
+      "name": "洞窟",
+      "category": "危険・採取",
+      "danger": true,
+      "materials": [
+        "鉄鉱石",
+        "宝石",
+        "水晶"
+      ],
+      "spots": [
+        {
+          "item": "stone",
+          "amount": 20,
+          "regenerates": true
+        }
+      ]
+    },
+    "marsh": {
+      "name": "沼地",
+      "category": "危険・採取",
+      "danger": true,
+      "materials": [
+        "薬草",
+        "泥炭",
+        "葦"
+      ],
+      "spots": [
+        {
+          "item": "grass",
+          "amount": 16
+        },
+        {
+          "item": "clay",
+          "amount": 10
+        }
+      ]
+    }
+  },
+  "messages": {
+    "map_title": "地図",
+    "map_hint": "訪問済みをクリックすると選んだフィールドになる。道標の指示は下から出す。",
+    "unknown_name": "？",
+    "survey_button": "道を調べる",
+    "visit_button": "行ってみる",
+    "survey_ordered": "道標を調べる指示を予約した。",
+    "visit_ordered": "%sへ行ってみる指示を予約した。",
+    "survey_done": "道の先は%sだった。主な素材：%s",
+    "visit_done": "%sに着いた。小窓に表示する。",
+    "deferred_evening": "18:00までに戻れないため、明日に持ち越す。",
+    "selected": "選んだフィールド：%s",
+    "known_info": "%s（%s）主な素材：%s。行ってみると訪問済みになる。",
+    "close_button": "閉じる"
   }
 }

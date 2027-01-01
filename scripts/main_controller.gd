@@ -18,6 +18,7 @@ const MerchantRitaSystemScript = preload("res://scripts/simulation/merchant_rita
 const MerchantRitaScript = preload("res://scripts/actors/merchant_rita.gd")
 const TravelerSystemScript = preload("res://scripts/simulation/traveler_system.gd")
 const TravelerScript = preload("res://scripts/actors/traveler.gd")
+const AreaSystemScript = preload("res://scripts/simulation/area_system.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -152,6 +153,16 @@ var _traveler_panel: PanelContainer
 var _traveler_panel_box: VBoxContainer
 var _traveler_panel_text: String = ""
 var _traveler_cell: Vector2i = Vector2i(39, 75)
+# Areas and the mini window (appendix G/U, U.5 step 1): the graph
+# state (seed, nodes, edges, selected field, queued signpost
+# orders) is saved under world["areas"]["graph"].
+var _areas = AreaSystemScript.new()
+var _area_graph: Dictionary = {}
+var _map_panel: PanelContainer
+var _map_area: Control
+var _map_info_label: Label
+var _map_actions_box: VBoxContainer
+var _map_panel_text: String = ""
 var _saves = SaveSystemScript.new()
 var _title_layer: CanvasLayer
 var _title_screen: Control
@@ -226,6 +237,9 @@ func _load_simulation_config() -> void:
 	_mira.load_config()
 	_rita.load_config()
 	_travelers.load_config()
+	_areas.load_config()
+	if _area_graph.is_empty():
+		_area_graph = _areas.normalize_state({})
 	var saved_settings: Dictionary = _saves.load_settings()
 	_accept_immigrants = bool(saved_settings.get("accept_immigrants", true))
 	_auto_craft_enabled = bool(saved_settings.get("auto_craft_enabled",
@@ -586,6 +600,7 @@ func _build_hud() -> void:
 	_build_mira_panel(canvas)
 	_build_rita_panel(canvas)
 	_build_traveler_panel(canvas)
+	_build_map_panel(canvas)
 	_build_hud_toolbar(canvas)
 	_build_goal_card(canvas)
 	_build_help_panel(canvas)
@@ -661,6 +676,13 @@ func _build_hud_toolbar(canvas: CanvasLayer) -> void:
 	_style_button(help_button)
 	help_button.pressed.connect(toggle_help)
 	bar.add_child(help_button)
+	var map_button := Button.new()
+	map_button.name = "MapButton"
+	map_button.text = "地図 M"
+	map_button.tooltip_text = "地図（キー M）"
+	_style_button(map_button)
+	map_button.pressed.connect(toggle_map_panel)
+	bar.add_child(map_button)
 
 
 func _on_hud_toggle(enabled: bool, panel_id: String) -> void:
@@ -931,6 +953,9 @@ func _process(delta: float) -> void:
 			check_rita_events()
 			check_traveler_events()
 		_dispatch_mira_action()
+		if advanced_minutes > 0:
+			advance_area_orders(advanced_minutes)
+		_dispatch_area_order()
 		# Construction (Q.2/Q.3): the resident carries and builds
 		# when no harvest order or escape move claims them; sleep
 		# interrupts and progress is kept. Walking to Mira claims
@@ -939,7 +964,7 @@ func _process(delta: float) -> void:
 		if advanced_minutes > 0 and not _needs.sleeping and _life_action.is_empty() \
 				and _harvest_orders.is_empty() \
 				and _pending_placement_recipe_id.is_empty() \
-				and not _mira_walking():
+				and not _mira_walking() and not _area_order_active():
 			advance_construction(advanced_minutes)
 			_send_settler_to_construction()
 			_advance_auto_craft(advanced_minutes)
@@ -3065,7 +3090,7 @@ func _update_clock_display() -> void:
 		_clock.date_text(),
 		_clock.time_text(),
 		"停止中" if _clock.paused else ("早送り ×3" if is_equal_approx(_clock.speed_multiplier, _fast_forward_multiplier) else "通常速度"),
-		"拠点" if _main_focus == "base" else "獣道"
+		"拠点" if _main_focus == "base" else _field_display_name()
 	]
 
 func _update_needs_display() -> void:
@@ -3141,7 +3166,7 @@ func get_mini_view_role() -> String:
 func _update_mini_title() -> void:
 	if _mini_title_label == null:
 		return
-	_mini_title_label.text = "小窓: %s（クリックで入れ替え）" % ("拠点" if _mini_focus == "base" else "獣道")
+	_mini_title_label.text = "小窓: %s（クリックで入れ替え）" % ("拠点" if _mini_focus == "base" else _field_display_name())
 
 func _on_mini_window_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
@@ -3273,6 +3298,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not _game_started:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_M:
+			toggle_map_panel()
+			get_viewport().set_input_as_handled()
+			return
 		if event.keycode == KEY_H:
 			toggle_help()
 			get_viewport().set_input_as_handled()
@@ -4055,6 +4084,8 @@ func _resume_pending_instruction() -> void:
 		return
 	if _dispatch_mira_action():
 		return
+	if _dispatch_area_order():
+		return
 	_resume_pending_resource_order()
 
 func _resume_pending_resource_order() -> void:
@@ -4277,6 +4308,8 @@ func _find_resource_for_order(order: Dictionary, start: Vector2i) -> String:
 	return best_resource_id
 
 func _dispatch_current_harvest_order() -> void:
+	if _area_order_active():
+		return
 	while not _harvest_orders.is_empty():
 		if _needs.sleeping:
 			return
@@ -4308,6 +4341,7 @@ func _dispatch_current_harvest_order() -> void:
 		return
 	_refresh_harvest_order_list()
 	_dispatch_mira_action()
+	_dispatch_area_order()
 
 func _fail_current_harvest_order(order: Dictionary) -> void:
 	var material_name := str(order.get("name", "素材"))
@@ -4353,6 +4387,9 @@ func _harvest_for_current_order() -> void:
 
 func _on_settler_arrived() -> void:
 	if _clock.paused or _needs.sleeping or not _life_action.is_empty():
+		return
+	if _area_order_walking():
+		_begin_area_work()
 		return
 	if _mira_walking():
 		_complete_mira_action()
@@ -4406,6 +4443,394 @@ func _refresh_inventory() -> void:
 
 
 
+# --- Areas, signposts, map and mini window (appendix G/U) ---
+# U.5 step 1: graph generation and states, "道を調べる" / "行って
+# みる" as queued instructions, the node-diagram map, selecting the
+# field shown in the mini window, and save/restore. Far gathering
+# (U.5 step 3) and immigrant rumors (step 2) build on this state.
+
+func _area_state() -> Dictionary:
+	if _areas.config.is_empty():
+		_areas.load_config()
+	if _area_graph.is_empty():
+		_area_graph = _areas.normalize_state({})
+	return _area_graph
+
+
+func get_area_state() -> Dictionary:
+	return _area_state().duplicate(true)
+
+
+func area_node(node_id: String) -> Dictionary:
+	return _areas.node_by_id(_area_state(), node_id).duplicate(true)
+
+
+func get_selected_field() -> String:
+	return str(_area_state().get("selected_field", ""))
+
+
+func _field_display_name() -> String:
+	var selected := get_selected_field()
+	if selected.is_empty():
+		return "獣道"
+	return _areas.display_name(_area_state(), selected)
+
+
+func _area_orders() -> Array:
+	var state := _area_state()
+	if not state.get("orders") is Array:
+		state["orders"] = []
+	return state["orders"]
+
+
+func _area_order_active() -> bool:
+	var orders := _area_orders()
+	return not orders.is_empty() \
+		and str(orders[0].get("phase", "")) in ["walking", "working"]
+
+
+func _area_order_walking() -> bool:
+	var orders := _area_orders()
+	return not orders.is_empty() \
+		and str(orders[0].get("phase", "")) == "walking"
+
+
+## Map click on a visited area selects it as the field shown in the
+## mini window (U.2); clicking base swaps main/mini back, known
+## areas only show their information.
+func select_field_area(node_id: String) -> bool:
+	var state := _area_state()
+	var node := _areas.node_by_id(state, node_id)
+	if node.is_empty():
+		return false
+	var node_state := str(node.get("state", ""))
+	if node_id == "base":
+		if _main_focus != "base":
+			swap_views()
+		_status_label.text = _areas.message("selected",
+			"選んだフィールド：%s") % "拠点"
+		return true
+	if node_state == "visited":
+		state["selected_field"] = node_id
+		_status_label.text = _areas.message("selected",
+			"選んだフィールド：%s") % _areas.display_name(state, node_id)
+		_update_mini_title()
+		_update_clock_display()
+		_refresh_map_panel()
+		return true
+	if node_state == "known":
+		_status_label.text = _areas.message("known_info",
+			"%s（%s）主な素材：%s。行ってみると訪問済みになる。") % [
+			_areas.kind_name(str(node.get("kind", ""))),
+			str(_areas.kinds.get(str(node.get("kind", "")),
+				{}).get("category", "")),
+			_areas.kind_materials_text(str(node.get("kind", "")))]
+		_refresh_map_panel()
+		return false
+	_status_label.text = _areas.message("unknown_name", "？")
+	_refresh_map_panel()
+	return false
+
+
+func order_survey(from_id: String, to_id: String) -> bool:
+	return _queue_area_order("survey", from_id, to_id)
+
+
+func order_visit(from_id: String, to_id: String) -> bool:
+	return _queue_area_order("visit", from_id, to_id)
+
+
+func _queue_area_order(kind: String, from_id: String,
+		to_id: String) -> bool:
+	var state := _area_state()
+	if not _areas.can_order(state, kind, from_id, to_id):
+		return false
+	for existing in _area_orders():
+		if str(existing.get("kind", "")) == kind \
+				and str(existing.get("to", "")) == to_id:
+			return false
+	_area_orders().append({"kind": kind, "from": from_id,
+		"to": to_id, "phase": "waiting", "remaining": 0,
+		"deferred": false})
+	var target_name := _areas.display_name(state, to_id)
+	_status_label.text = _areas.message("survey_ordered",
+		"道標を調べる指示を予約した。") if kind == "survey" \
+		else _areas.message("visit_ordered",
+			"%sへ行ってみる指示を予約した。") % target_name
+	_refresh_map_panel()
+	_dispatch_area_order()
+	return true
+
+
+## Start the head signpost order when the resident is free, behind
+## harvest orders and Mira. An order that cannot return by 18:00
+## stays queued for tomorrow with the reason shown (U.2/G.3).
+func _dispatch_area_order() -> bool:
+	var orders := _area_orders()
+	if orders.is_empty():
+		return false
+	var order: Dictionary = orders[0]
+	if str(order.get("phase", "")) != "waiting":
+		return true
+	if _needs.sleeping or not _life_action.is_empty() \
+			or not _harvest_orders.is_empty() or _mira_walking() \
+			or not _pending_placement_recipe_id.is_empty():
+		return false
+	var target := _areas.node_by_id(_area_state(),
+		str(order.get("to", "")))
+	var distance := int(target.get("distance", 1))
+	if not _areas.can_finish_by(_clock.minute_of_day,
+			str(order.get("kind", "")), distance):
+		if not bool(order.get("deferred", false)):
+			order["deferred"] = true
+			_status_label.text = _areas.message("deferred_evening",
+				"18:00までに戻れないため、明日に持ち越す。")
+			_refresh_map_panel()
+		return false
+	order["deferred"] = false
+	_leisure_action = {}
+	_auto_craft_job = {}
+	order["phase"] = "walking"
+	var cell := _signpost_cell()
+	if cell.x < 0 or cell == _settler_cell():
+		_begin_area_work()
+		return true
+	var path: Array[Vector2i] = area_view.find_path(
+		_settler_cell(), cell)
+	if path.is_empty():
+		_begin_area_work()
+		return true
+	settler.follow_path(path, area_view.tile_size)
+	_refresh_map_panel()
+	return true
+
+
+func _signpost_cell() -> Vector2i:
+	var signpost := _areas.signpost_tile()
+	var start := _settler_cell()
+	var best := Vector2i(-1, -1)
+	var best_length := 2147483647
+	for offset in [Vector2i(0, -1), Vector2i(-1, 0), Vector2i(1, 0),
+			Vector2i(0, 1), Vector2i(-1, -1), Vector2i(1, -1),
+			Vector2i(-1, 1), Vector2i(1, 1), Vector2i.ZERO]:
+		var candidate: Vector2i = signpost + offset
+		if not area_view.is_tile_walkable(candidate):
+			continue
+		if candidate == start:
+			return start
+		var path: Array[Vector2i] = area_view.find_path(
+			start, candidate)
+		if not path.is_empty() and path.size() < best_length:
+			best_length = path.size()
+			best = candidate
+	return best
+
+
+func _begin_area_work() -> void:
+	var orders := _area_orders()
+	if orders.is_empty():
+		return
+	var order: Dictionary = orders[0]
+	var target := _areas.node_by_id(_area_state(),
+		str(order.get("to", "")))
+	order["phase"] = "working"
+	order["remaining"] = _areas.survey_minutes() \
+		if str(order.get("kind", "")) == "survey" \
+		else _areas.travel_minutes(int(target.get("distance", 1)))
+	_refresh_map_panel()
+
+
+## Advance the working signpost timer by game minutes. Completion
+## moves the state forward, notifies, autosaves (U.4) and lets the
+## next queued instruction start.
+func advance_area_orders(minutes: int) -> bool:
+	var orders := _area_orders()
+	if orders.is_empty() or minutes <= 0:
+		return false
+	var order: Dictionary = orders[0]
+	if str(order.get("phase", "")) != "working":
+		return false
+	order["remaining"] = int(order.get("remaining", 0)) - minutes
+	if int(order["remaining"]) > 0:
+		return false
+	orders.pop_front()
+	var state := _area_state()
+	var to_id := str(order.get("to", ""))
+	var node := _areas.node_by_id(state, to_id)
+	if str(order.get("kind", "")) == "survey":
+		_areas.advance_state(state, to_id, "known")
+		_status_label.text = _areas.message("survey_done",
+			"道の先は%sだった。主な素材：%s") % [
+			_areas.kind_name(str(node.get("kind", ""))),
+			_areas.kind_materials_text(str(node.get("kind", "")))]
+		autosave_now("area_known")
+	else:
+		_areas.advance_state(state, to_id, "visited")
+		state["selected_field"] = to_id
+		_status_label.text = _areas.message("visit_done",
+			"%sに着いた。小窓に表示する。") % _areas.display_name(
+			state, to_id)
+		autosave_now("area_visited")
+	add_notification("info", _status_label.text)
+	settler.show_bubble(_status_label.text)
+	_update_mini_title()
+	_update_clock_display()
+	_refresh_map_panel()
+	if not _harvest_orders.is_empty():
+		_dispatch_current_harvest_order()
+	else:
+		_dispatch_area_order()
+	return true
+
+
+func _build_map_panel(canvas: CanvasLayer) -> void:
+	_map_panel = PanelContainer.new()
+	_map_panel.name = "MapPanel"
+	_map_panel.position = Vector2(320, 80)
+	_map_panel.custom_minimum_size = Vector2(640, 0)
+	_map_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_map_panel.add_theme_stylebox_override("panel", _panel_style())
+	_map_panel.visible = false
+	canvas.add_child(_map_panel)
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 6)
+	_map_panel.add_child(stack)
+	var title := Label.new()
+	title.text = _areas.message("map_title", "地図")
+	_style_label(title, 16, Color("f5d9a0"))
+	stack.add_child(title)
+	var hint := Label.new()
+	hint.text = _areas.message("map_hint", "")
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_style_label(hint, 12, Color("b8a888"))
+	stack.add_child(hint)
+	_map_area = Control.new()
+	_map_area.name = "MapArea"
+	_map_area.custom_minimum_size = Vector2(600, 330)
+	_map_area.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_child(_map_area)
+	_map_info_label = Label.new()
+	_map_info_label.name = "MapInfo"
+	_map_info_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_style_label(_map_info_label, 12)
+	stack.add_child(_map_info_label)
+	_map_actions_box = VBoxContainer.new()
+	_map_actions_box.name = "MapActions"
+	_map_actions_box.add_theme_constant_override("separation", 4)
+	stack.add_child(_map_actions_box)
+	var close_button := Button.new()
+	close_button.name = "MapCloseButton"
+	close_button.text = _areas.message("close_button", "閉じる")
+	_style_button(close_button)
+	close_button.pressed.connect(close_map_panel)
+	stack.add_child(close_button)
+	_refresh_map_panel()
+
+
+func open_map_panel() -> void:
+	_refresh_map_panel()
+	if is_instance_valid(_map_panel):
+		_map_panel.visible = true
+
+
+func close_map_panel() -> void:
+	if is_instance_valid(_map_panel):
+		_map_panel.visible = false
+
+
+func toggle_map_panel() -> void:
+	if is_instance_valid(_map_panel) and _map_panel.visible:
+		close_map_panel()
+	else:
+		open_map_panel()
+
+
+func is_map_panel_visible() -> bool:
+	return is_instance_valid(_map_panel) and _map_panel.visible
+
+
+func _refresh_map_panel() -> void:
+	if not is_instance_valid(_map_area):
+		return
+	var state := _area_state()
+	for child in _map_area.get_children():
+		child.queue_free()
+	var lines: Array[String] = []
+	var size := Vector2(600, 330)
+	for edge in state.get("edges", []):
+		if not edge is Array or edge.size() != 2:
+			continue
+		var a := _areas.node_by_id(state, str(edge[0]))
+		var b := _areas.node_by_id(state, str(edge[1]))
+		if a.is_empty() or b.is_empty():
+			continue
+		var line := Line2D.new()
+		line.width = 2.0
+		line.default_color = Color(0.72, 0.60, 0.40, 0.7)
+		line.points = PackedVector2Array([
+			Vector2(float(a.get("x", 0.5)), float(a.get("y", 0.5))) * size,
+			Vector2(float(b.get("x", 0.5)), float(b.get("y", 0.5))) * size])
+		_map_area.add_child(line)
+	for node in state.get("nodes", []):
+		var node_id := str(node.get("id", ""))
+		var label := _areas.display_name(state, node_id)
+		if node_id == get_selected_field():
+			label = "★" + label
+		lines.append(label)
+		var button := Button.new()
+		button.name = "MapNode_" + node_id
+		button.text = label
+		button.custom_minimum_size = Vector2(104, 30)
+		button.size = Vector2(104, 30)
+		button.position = Vector2(
+			float(node.get("x", 0.5)) * size.x - 52.0,
+			float(node.get("y", 0.5)) * size.y - 15.0)
+		if str(node.get("state", "")) != "undiscovered":
+			button.tooltip_text = _areas.kind_materials_text(
+				str(node.get("kind", "")))
+		_style_button(button)
+		button.pressed.connect(select_field_area.bind(node_id))
+		_map_area.add_child(button)
+	for child in _map_actions_box.get_children():
+		child.queue_free()
+	for action in _areas.frontier_actions(state):
+		var kind := str(action.get("kind", ""))
+		var text := "道標：%s → %s：%s" % [
+			_areas.display_name(state, str(action.get("from", ""))),
+			_areas.display_name(state, str(action.get("to", ""))),
+			_areas.message("survey_button", "道を調べる")
+				if kind == "survey"
+				else _areas.message("visit_button", "行ってみる")]
+		lines.append(text)
+		var action_button := Button.new()
+		action_button.name = "MapAction_%s_%s" % [kind,
+			str(action.get("to", ""))]
+		action_button.text = text
+		_style_button(action_button)
+		action_button.pressed.connect(_queue_area_order.bind(kind,
+			str(action.get("from", "")), str(action.get("to", ""))))
+		_map_actions_box.add_child(action_button)
+	for order in _area_orders():
+		var order_text := "指示中：%s（%s）%s" % [
+			_areas.message("survey_button", "道を調べる")
+				if str(order.get("kind", "")) == "survey"
+				else _areas.message("visit_button", "行ってみる"),
+			_areas.display_name(state, str(order.get("to", ""))),
+			_areas.message("deferred_evening",
+				"18:00までに戻れないため、明日に持ち越す。")
+				if bool(order.get("deferred", false)) else ""]
+		lines.append(order_text)
+		var order_label := Label.new()
+		order_label.text = order_text
+		_style_label(order_label, 12, Color("b8a888"))
+		_map_actions_box.add_child(order_label)
+	_map_panel_text = "\n".join(lines)
+	if is_instance_valid(_map_info_label):
+		_map_info_label.text = _status_label.text \
+			if is_instance_valid(_status_label) else ""
+
+
+
 # --- Title screen, new game, save / load (spec appendix M.1-M.4) ---
 # M.5 step 3: the full world state is saved and restored (all world_keys
 # in data/save_format.json), the morning 6:00 and important-event
@@ -4434,6 +4859,9 @@ func is_title_visible() -> bool:
 	return is_instance_valid(_title_layer) and _title_layer.visible
 
 func start_new_game() -> void:
+	_area_graph = _areas.generate(randi())
+	_refresh_map_panel()
+	_update_mini_title()
 	_game_started = true
 	_play_seconds = 0.0
 	_title_layer.visible = false
@@ -4578,7 +5006,10 @@ func snapshot_world() -> Dictionary:
 			"resources": area_view.get_resource_snapshot(),
 			"main_focus": _main_focus,
 			"mini_focus": _mini_focus,
-			"visited": ["base", "beast_trail"],
+			"graph": _area_state().duplicate(true),
+			"selected_field": get_selected_field(),
+			"visited": _areas.ids_in_state(_area_state(), "visited"),
+			"known": _areas.ids_in_state(_area_state(), "known"),
 		},
 	}
 	_mira_state()
@@ -4614,6 +5045,14 @@ func apply_world(world: Dictionary) -> void:
 			areas.get("resources", []))
 		if is_instance_valid(_mini_area):
 			_mini_area.sync_state_from(area_view)
+	# Area graph (U.4): old saves without it read as the initial
+	# world; a walk in progress resumes as a queued order.
+	_area_graph = _areas.normalize_state(areas.get("graph", {}))
+	for area_order in _area_orders():
+		if str(area_order.get("phase", "")) == "walking":
+			area_order["phase"] = "waiting"
+	_refresh_map_panel()
+	_update_mini_title()
 	if str(areas.get("main_focus", "")) in ["base", "field"] \
 			and str(areas.get("mini_focus", "")) in ["base", "field"]:
 		_main_focus = str(areas["main_focus"])

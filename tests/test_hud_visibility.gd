@@ -64,7 +64,7 @@ func _run() -> void:
 	_check(not notes.dismiss(first_id), "dismissing twice fails cleanly")
 
 	# Main scene: toggles, keyboard, persistence in global settings.
-	var dir := "user://test_hud_%d" % Time.get_ticks_msec()
+	var dir := "user://test_hud_%d_%d" % [Time.get_ticks_msec(), randi()]
 	var packed: PackedScene = load("res://scenes/main.tscn")
 	var main: Node = packed.instantiate()
 	main._saves = SaveSystem.new(dir)

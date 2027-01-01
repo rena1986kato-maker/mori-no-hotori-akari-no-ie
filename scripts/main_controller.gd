@@ -25,6 +25,7 @@ const SeasonSystemScript = preload("res://scripts/simulation/season_system.gd")
 const RaidSystemScript = preload("res://scripts/simulation/raid_system.gd")
 const ExplorationSystemScript = preload("res://scripts/simulation/exploration_system.gd")
 const VisualSystemScript = preload("res://scripts/world/visual_system.gd")
+const HudStyleScript = preload("res://scripts/ui/hud_style.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -423,48 +424,19 @@ func _build_world_views() -> void:
 	_update_camera_targets()
 
 
+# HUD style helpers live in scripts/ui/hud_style.gd (controller split
+# step 1: UI). These delegates keep every existing call site unchanged.
 func _panel_style() -> StyleBoxFlat:
-	# 木の看板のような半透明パネル
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.16, 0.13, 0.09, 0.86)
-	style.border_color = Color("8a6c48")
-	style.set_border_width_all(2)
-	style.set_corner_radius_all(10)
-	style.set_content_margin_all(14)
-	style.shadow_color = Color(0, 0, 0, 0.45)
-	style.shadow_size = 6
-	style.shadow_offset = Vector2(0, 3)
-	return style
+	return HudStyleScript.panel_style()
 
 func _button_style(bg: Color, border: Color) -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = bg
-	style.border_color = border
-	style.set_border_width_all(1)
-	style.set_corner_radius_all(7)
-	style.set_content_margin_all(6)
-	style.shadow_color = Color(0, 0, 0, 0.35)
-	style.shadow_size = 3
-	style.shadow_offset = Vector2(0, 2)
-	return style
+	return HudStyleScript.button_style(bg, border)
 
 func _style_button(button: Button) -> void:
-	button.add_theme_stylebox_override("normal", _button_style(Color(0.30, 0.24, 0.16, 0.95), Color("8a6c48")))
-	button.add_theme_stylebox_override("hover", _button_style(Color(0.42, 0.33, 0.20, 0.98), Color("c9a86a")))
-	button.add_theme_stylebox_override("pressed", _button_style(Color(0.24, 0.19, 0.12, 0.98), Color("c9a86a")))
-	button.add_theme_stylebox_override("disabled", _button_style(Color(0.20, 0.18, 0.15, 0.7), Color("5a5148")))
-	button.add_theme_color_override("font_color", Color("f0e6cf"))
-	button.add_theme_color_override("font_hover_color", Color("fff6dd"))
-	button.add_theme_color_override("font_disabled_color", Color("9a9184"))
-	button.add_theme_font_size_override("font_size", 14)
+	HudStyleScript.style_button(button)
 
 func _style_label(label: Label, size: int = 14, color: Color = Color("ece1c8")) -> void:
-	label.add_theme_font_size_override("font_size", size)
-	label.add_theme_color_override("font_color", color)
-	label.add_theme_constant_override("line_spacing", 4)
-	label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.6))
-	label.add_theme_constant_override("shadow_offset_x", 1)
-	label.add_theme_constant_override("shadow_offset_y", 1)
+	HudStyleScript.style_label(label, size, color)
 
 func _build_hud() -> void:
 	var canvas := CanvasLayer.new()

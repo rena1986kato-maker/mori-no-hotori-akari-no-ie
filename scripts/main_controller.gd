@@ -24,6 +24,7 @@ const ImmigrantCandidateScript = preload("res://scripts/actors/immigrant_candida
 const SeasonSystemScript = preload("res://scripts/simulation/season_system.gd")
 const RaidSystemScript = preload("res://scripts/simulation/raid_system.gd")
 const ExplorationSystemScript = preload("res://scripts/simulation/exploration_system.gd")
+const VisualSystemScript = preload("res://scripts/world/visual_system.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -235,6 +236,9 @@ var _raids = RaidSystemScript.new()
 # Exploration (appendix V.4): state in _world_extras["exploration"];
 # the trip itself rides the area-order queue as kind "explore".
 var _exploration = ExplorationSystemScript.new()
+# Screen tint (appendix W.5 step 1): daylight keys plus seasonal
+# and weather multipliers from data/visuals.json.
+var _visuals = VisualSystemScript.new()
 var _raid_enabled: bool = true
 var _raid_toggle: CheckBox
 var _defense_panel: PanelContainer
@@ -294,6 +298,7 @@ func _load_simulation_config() -> void:
 	_seasons.load_config()
 	_raids.load_config()
 	_exploration.load_config()
+	_visuals.load_config()
 	if _area_graph.is_empty():
 		_area_graph = _areas.normalize_state({})
 	var saved_settings: Dictionary = _saves.load_settings()
@@ -5008,34 +5013,17 @@ func _update_needs_display() -> void:
 		roundi(_needs.fullness), roundi(_needs.energy), roundi(_needs.body_temperature), action_text
 	]
 
-# 時刻（分）→ 色調。朝の金色、昼の白、夕方の橙、夜の青へなめらかに移る。
-const DAYLIGHT_KEYS := [
-	[0, Color(0.34, 0.42, 0.58)],
-	[300, Color(0.38, 0.46, 0.60)],
-	[390, Color(0.98, 0.78, 0.58)],
-	[480, Color(1.04, 0.99, 0.90)],
-	[720, Color(1.03, 1.02, 0.98)],
-	[960, Color(1.02, 0.94, 0.84)],
-	[1080, Color(1.05, 0.72, 0.50)],
-	[1140, Color(0.72, 0.55, 0.58)],
-	[1230, Color(0.40, 0.47, 0.62)],
-	[1440, Color(0.34, 0.42, 0.58)],
-]
-
+# 時刻（分）→ 色調。朝の金色、昼の白、夕方の橙、夜の青へなめらかに移り、
+# 季節と天候の倍率を掛ける（付録W.5の1、数値は data/visuals.json が正本）。
 func _daylight_color(minute: int) -> Color:
-	for i in range(DAYLIGHT_KEYS.size() - 1):
-		var a: Array = DAYLIGHT_KEYS[i]
-		var b: Array = DAYLIGHT_KEYS[i + 1]
-		if minute >= int(a[0]) and minute <= int(b[0]):
-			var span := float(int(b[0]) - int(a[0]))
-			var t := 0.0 if span <= 0.0 else float(minute - int(a[0])) / span
-			# なめらかな補間
-			t = t * t * (3.0 - 2.0 * t)
-			return (a[1] as Color).lerp(b[1] as Color, t)
-	return Color.WHITE
+	return _visuals.daylight_color(minute)
+
+func _screen_tint() -> Color:
+	var season_id := str(_seasons.calendar(_clock.total_day_index).get("season_id", ""))
+	return _visuals.tint(_clock.minute_of_day, season_id, today_weather())
 
 func _update_daylight() -> void:
-	var color := _daylight_color(_clock.minute_of_day)
+	var color := _screen_tint()
 	_canvas_modulate.color = color
 	if is_instance_valid(_mini_modulate):
 		_mini_modulate.color = color

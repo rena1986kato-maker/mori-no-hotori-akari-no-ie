@@ -29,6 +29,7 @@ const HudStyleScript = preload("res://scripts/ui/hud_style.gd")
 const ShortageTextScript = preload("res://scripts/ui/shortage_text.gd")
 const PanelWidgetsScript = preload("res://scripts/ui/panel_widgets.gd")
 const InventoryTextScript = preload("res://scripts/ui/inventory_text.gd")
+const DefensePanelTextScript = preload("res://scripts/ui/defense_panel_text.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -1620,61 +1621,10 @@ func _refresh_defense_panel() -> void:
 		return
 	for child in _defense_panel_box.get_children():
 		child.queue_free()
-	var lines: Array[String] = []
-	lines.append(_raids.message("panel_title", "備え（防衛値）"))
-	var state := _raid_state()
-	if not _raid_enabled:
-		lines.append(_raids.message("panel_off",
-			"襲撃はOFFになっている。"))
-	elif int(state.get("omen_for_day", -1)) \
-			== int(state.get("next_day", -2)) \
-			and int(state.get("next_day", -1)) >= 0:
-		lines.append(_raids.message("panel_omen",
-			"今夜、脅威度%dの襲撃が来そうだ。")
-			% int(state.get("threat", 1)))
-	else:
-		lines.append(_raids.message("panel_next",
-			"次の襲撃はまだ先のようだ。"))
 	var context := defense_context()
-	var breakdown := _raids.defense_breakdown(context)
-	if int(context["fence_count"]) > 0:
-		lines.append(_raids.message(
-			"panel_fence_enclosed" if bool(context["fence_enclosed"])
-			else "panel_fence_partial", "柵がある。"))
-	else:
-		lines.append(_raids.message("panel_fence_none", "柵がない。"))
-	if bool(context["campfire_present"]):
-		lines.append(_raids.message(
-			"panel_campfire" if float(breakdown["campfire"]) > 0.0
-			else "panel_campfire_short", "焚き火。"))
-	else:
-		lines.append(_raids.message("panel_campfire_none",
-			"焚き火がない。"))
-	if int(context["ward_lamp_count"]) > 0:
-		lines.append(_raids.message("panel_ward_lamp",
-			"魔除けの灯り%d基：+%.1f")
-			% [int(context["ward_lamp_count"]),
-				float(breakdown["ward_lamp"])])
-	else:
-		lines.append(_raids.message("panel_ward_lamp_none",
-			"魔除けの灯りがない。"))
-	lines.append(_raids.message(
-		"panel_watchtower" if bool(context["watchtower_present"])
-		else "panel_watchtower_none", "見張り台。"))
-	lines.append(_raids.message("panel_residents",
-		"住人%d人：+%.1f") % [int(context["residents"]),
-		float(breakdown["people"])])
-	if bool(context["dog_present"]):
-		lines.append(_raids.message("panel_dog", "犬：+1.0"))
-	if bool(context["solo_path"]):
-		lines.append(_raids.message("panel_solo",
-			"一人の道：設備の防衛値×1.5"))
-	var broken_count: int = (state.get("broken_fences", []) as Array).size()
-	if broken_count > 0:
-		lines.append(_raids.message("panel_broken",
-			"壊れた柵が%dか所ある。") % broken_count)
-	lines.append(_raids.message("panel_total", "防衛値の合計：%.1f")
-		% float(breakdown["total"]))
+	var lines: Array[String] = DefensePanelTextScript.panel_lines(
+		_raids.message, _raid_enabled, _raid_state(), context,
+		_raids.defense_breakdown(context))
 	_defense_panel_text = "\n".join(lines)
 	for line in lines:
 		_defense_panel_label(line, 15 if line == lines[0] else 13)

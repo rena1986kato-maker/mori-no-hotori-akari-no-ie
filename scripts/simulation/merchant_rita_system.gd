@@ -4,8 +4,9 @@ extends RefCounted
 ## offsets buying against selling so barter works without money.
 ## Numbers and wording live in data/merchant_rita.json; the main
 ## controller owns UI, timing and applying a confirmed trade.
-## Small orders (T.3) arrive with the expansion; orders_delivered
-## is already saved so the iron-ore unlock can read it.
+## Small orders (T.3): one at a time, rotating deterministically
+## by presentation count, due by the next visit, paid at 1.5x the
+## sell price and outside the buyback cap.
 
 const CONFIG_PATH := "res://data/merchant_rita.json"
 const DAYS_PER_SEASON := 28
@@ -17,6 +18,7 @@ var rules: Dictionary = {}
 var messages: Dictionary = {}
 var buy_items: Array = []
 var sell_items: Array = []
+var order_rows: Array = []
 
 
 func load_config() -> bool:
@@ -35,6 +37,7 @@ func load_config() -> bool:
 	messages = data.get("messages", {})
 	buy_items = data.get("buy", [])
 	sell_items = data.get("sell", [])
+	order_rows = data.get("orders", [])
 	return true
 
 
@@ -185,6 +188,8 @@ func default_state() -> Dictionary:
 	return {
 		"orders": [],
 		"orders_delivered": 0,
+		"orders_presented": 0,
+		"current_order": {},
 		"trade_count": 0,
 		"visit_count": 0,
 		"current_visit_day": -1,
@@ -202,12 +207,15 @@ func normalize_state(saved: Variant) -> Dictionary:
 	if saved is Dictionary:
 		for key in saved:
 			result[key] = saved[key]
-	for key in ["orders_delivered", "trade_count", "visit_count",
+	for key in ["orders_delivered", "orders_presented",
+			"trade_count", "visit_count",
 			"current_visit_day", "buyback_total_copper",
 			"eve_notice_for_day", "arrival_notice_for_day"]:
 		result[key] = int(result.get(key, default_state()[key]))
 	if not result.get("orders") is Array:
 		result["orders"] = []
+	if not result.get("current_order") is Dictionary:
+		result["current_order"] = {}
 	if not result.get("stock_remaining") is Dictionary:
 		result["stock_remaining"] = {}
 	var stock: Dictionary = {}
@@ -277,3 +285,40 @@ func evaluate_basket(buy_counts: Dictionary,
 		result["ok"] = false
 		result["reason"] = "shortage"
 	return result
+
+
+## The order row presented nth (0-based), rotating through the
+## table so reloading cannot redraw it (T.3).
+func order_for_presentation(index: int) -> Dictionary:
+	if order_rows.is_empty():
+		return {}
+	return order_rows[absi(index) % order_rows.size()]
+
+
+## Copper paid for delivering an order: sell price x count x 1.5,
+## rounded up (K.4 / T.3). Outside the buyback cap.
+func order_reward(item_id: String, count: int) -> int:
+	var row := sell_row(item_id)
+	if row.is_empty():
+		return 0
+	var multiplier := float(rules.get("order_price_multiplier", 1.5))
+	return int(ceil(float(int(row.get("price", 0)) * count)
+		* multiplier))
+
+
+## Build the active order presented on a visit day, due by the
+## next visit (today + interval). Pure: the controller stores it.
+func make_order(presentation_index: int, today: int) -> Dictionary:
+	var row := order_for_presentation(presentation_index)
+	if row.is_empty():
+		return {}
+	var item_id := str(row.get("item_id", ""))
+	var count := int(row.get("count", 0))
+	return {
+		"item_id": item_id,
+		"count": count,
+		"text": str(row.get("text", "")),
+		"presented_day": today,
+		"deadline_day": today + interval_days(),
+		"reward_copper": order_reward(item_id, count),
+	}

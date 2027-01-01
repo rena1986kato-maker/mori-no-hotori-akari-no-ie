@@ -141,6 +141,14 @@
     {
       "id": "cloth",
       "name": "布"
+    },
+    {
+      "id": "medicinal_herb",
+      "name": "薬草"
+    },
+    {
+      "id": "flower_seed",
+      "name": "花の種"
     }
   ],
   "merchant": {
@@ -162,6 +170,14 @@
     "greeting": "やあ、いい品を持ってきたよ。籠で相殺できるから、お金がなくても大丈夫。",
     "money": "所持金：銅貨%d枚",
     "money_after": "確定後の所持金：銅貨%d枚",
+    "order_decline_button": "注文を断る",
+    "order_declined": "注文を断った。不利益はない。",
+    "order_deliver_button": "注文を納品する",
+    "order_delivered": "注文を納品した。銅貨%d枚を受け取った。",
+    "order_line": "%s（所持%d／必要%d、納品で銅貨%d枚）",
+    "order_none": "今の注文はない。",
+    "order_short": "注文の品がまだ足りない。",
+    "order_title": "小さな注文",
     "owned": "所持%d",
     "panel_title": "行商人リタとの取引",
     "sell_none": "売れる品が今はない。",
@@ -170,7 +186,29 @@
     "stock": "在庫%d",
     "trade_done": "リタと取引した。差額%d枚、所持金は銅貨%d枚。"
   },
-  "note": "行商人リタの来訪と取引（付録K・T）の正本。価格・在庫・買い取り上限・来訪間隔と文面はここに置く。注文（T.3）は拡充で接続する。",
+  "note": "行商人リタの来訪と取引（付録K・T）の正本。価格・在庫・買い取り上限・来訪間隔・小さな注文と文面はここに置く。",
+  "orders": [
+    {
+      "count": 5,
+      "item_id": "plank",
+      "text": "板材を5つ欲しいな。次の来訪までに用意できたら、売値の1.5倍で買い取るよ。"
+    },
+    {
+      "count": 5,
+      "item_id": "stone_material",
+      "text": "石材を5つ欲しいな。次の来訪までに用意できたら、売値の1.5倍で買い取るよ。"
+    },
+    {
+      "count": 20,
+      "item_id": "wood",
+      "text": "木材を20本欲しいな。次の来訪までに用意できたら、売値の1.5倍で買い取るよ。"
+    },
+    {
+      "count": 10,
+      "item_id": "clay",
+      "text": "粘土を10個欲しいな。次の来訪までに用意できたら、売値の1.5倍で買い取るよ。"
+    }
+  ],
   "rules": {
     "arrive_minute": 540,
     "barter_without_money": true,
@@ -275,8 +313,8 @@
       "price": 15
     }
   ],
-  "source": "docs/森のほとり、灯りの家_詳細仕様書_v1.28.md 付録K・T",
-  "spec_version": "1.28",
+  "source": "docs/森のほとり、灯りの家_詳細仕様書_v1.29.md 付録K・T",
+  "spec_version": "1.29",
   "visit": {
     "arrive_minute": 540,
     "cell": [

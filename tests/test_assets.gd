@@ -1,6 +1,6 @@
 extends SceneTree
 ## ユーザー生成素材（assets/）の読み込み確認。
-## ミラはまだ登場しないため、ここでは素材として同梱されていることだけを検証する。
+## リタのシートと荷車は付録T.7の2で表示に接続済み。
 
 var _failures := 0
 
@@ -19,13 +19,21 @@ func _load_texture(path: String) -> Texture2D:
 
 func _run() -> void:
 	# キャラクター: 4方向×4コマ、セル48×64のシート
-	for path in ["res://assets/characters/gard.png", "res://assets/characters/mira.png"]:
+	for path in ["res://assets/characters/gard.png", "res://assets/characters/mira.png", "res://assets/characters/rita.png"]:
 		var sheet := _load_texture(path)
 		if sheet != null:
 			_check(sheet.get_width() == 192 and sheet.get_height() == 256,
 				"character sheet is 192x256: " + path)
 			var image := sheet.get_image()
 			_check(image.get_pixel(0, 0).a < 0.05, "sheet corner is transparent: " + path)
+
+	# リタの荷車
+	var cart := _load_texture("res://assets/characters/rita_cart.png")
+	if cart != null:
+		_check(cart.get_width() > 32 and cart.get_height() > 32,
+			"rita cart has usable size")
+		_check(cart.get_image().get_pixel(0, 0).a < 0.05,
+			"rita cart corner is transparent")
 
 	# 木3種と小屋2種
 	for path in [

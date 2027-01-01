@@ -1,8 +1,9 @@
 extends RefCounted
-## Area graph logic (spec appendix G / U.1-U.2, U.5 step 1):
-## 13 areas in distance layers 1/3/5/4, generated deterministically
-## from a saved seed, with guaranteed kinds so every immigrant
-## meeting place exists. States only move forward:
+## Area graph logic (spec appendix G / U.1-U.2): 13 areas in
+## distance layers 1/3/5/4, generated deterministically from a
+## saved seed, with guaranteed kinds so every immigrant meeting
+## place exists, plus far gathering from visited areas (U.5
+## step 3). States only move forward:
 ## undiscovered -> known -> visited. Numbers and wording live in
 ## data/areas.json; the main controller owns movement, UI and timing.
 
@@ -62,18 +63,60 @@ func return_by_minute() -> int:
 
 
 ## Minutes an order occupies before the resident is back: surveying
-## is the 30 minutes at the signpost; a visit must allow the round
-## trip so the 18:00 return cutoff (G.3) can defer it.
-func order_minutes(kind: String, target_distance: int) -> int:
+## is the 30 minutes at the signpost; a visit or far gather must
+## allow the round trip (plus the gathering itself) so the 18:00
+## return cutoff (G.3) can defer it.
+func order_minutes(kind: String, target_distance: int,
+		gather_minutes: int = 0) -> int:
 	if kind == "survey":
 		return survey_minutes()
-	return travel_minutes(target_distance) * 2
+	return travel_minutes(target_distance) * 2 + gather_minutes
 
 
 func can_finish_by(minute_of_day: int, kind: String,
-		target_distance: int) -> bool:
-	return minute_of_day + order_minutes(kind, target_distance) \
-		<= return_by_minute()
+		target_distance: int, gather_minutes: int = 0) -> bool:
+	return minute_of_day + order_minutes(kind, target_distance,
+		gather_minutes) <= return_by_minute()
+
+
+func carry_capacity() -> int:
+	return int(rules.get("carry_capacity", 5))
+
+
+func item_name(item_id: String) -> String:
+	return str(config.get("item_names", {}).get(item_id, item_id))
+
+
+func is_danger_kind(kind_id: String) -> bool:
+	return bool(kinds.get(kind_id, {}).get("danger", false))
+
+
+## Far-gather time for `count` items (U.2): 10 minutes each from
+## data/areas.json; danger areas (dark forest, cave, marsh) take
+## twice as long without a light, with no injury or loss. The
+## cave is entrance-only without a light, at the same half speed.
+func gather_minutes(kind_id: String, count: int,
+		has_light: bool) -> int:
+	var far: Dictionary = rules.get("far_gather", {})
+	var minutes := int(far.get("minutes_per_item", 10)) \
+		* maxi(count, 0)
+	if is_danger_kind(kind_id) and not has_light:
+		var speed := float(far.get(
+			"danger_without_light_speed_multiplier", 0.5))
+		if speed > 0.0 and speed < 1.0:
+			minutes = int(ceil(float(minutes) / speed))
+	return minutes
+
+
+## The gathering spot for one item in a node, or {} when the
+## area has none. Spots are fixed at generation (U.1) and their
+## remaining amount is saved with the graph.
+func spot_for(node: Dictionary, item_id: String) -> Dictionary:
+	for spot in node.get("spots", []):
+		if spot is Dictionary \
+				and str(spot.get("item", "")) == item_id:
+			return spot
+	return {}
 
 
 func signpost_tile() -> Vector2i:
@@ -203,6 +246,7 @@ func _spots_for(kind_id: String) -> Array:
 			spots.append({
 				"item": str(spot.get("item", "")),
 				"remaining": int(spot.get("amount", 0)),
+				"max": int(spot.get("amount", 0)),
 				"regenerates": bool(spot.get("regenerates", false)),
 			})
 	return spots
@@ -239,6 +283,27 @@ func normalize_state(saved) -> Dictionary:
 			var state: Dictionary = saved.duplicate(true)
 			if not state.has("orders"):
 				state["orders"] = []
+			# Spots saved before far gathering have no "max";
+			# refill it from the kind definition (U.4).
+			for node in state.get("nodes", []):
+				if not node is Dictionary:
+					continue
+				var defined := _spots_for(str(node.get("kind", "")))
+				for spot in node.get("spots", []):
+					if not spot is Dictionary:
+						continue
+					if int(spot.get("max", 0)) <= 0:
+						var fallback := int(spot.get("remaining", 0))
+						for entry in defined:
+							if str(entry.get("item", "")) \
+									== str(spot.get("item", "")):
+								fallback = maxi(fallback,
+									int(entry.get("max", 0)))
+						spot["max"] = fallback
+					spot["remaining"] = clampi(
+						int(spot.get("remaining", 0)), 0,
+						maxi(int(spot.get("max", 0)),
+							int(spot.get("remaining", 0))))
 			if str(state.get("selected_field", "")).is_empty() \
 					or node_by_id(state,
 						str(state.get("selected_field", ""))).is_empty():
@@ -317,6 +382,31 @@ func can_order(state: Dictionary, kind: String, from_id: String,
 	if kind == "visit":
 		return target_state == "known"
 	return false
+
+
+## Far gathering needs a visited area with stock left (U.2);
+## base uses its own resource markers instead.
+func can_far_gather(state: Dictionary, node_id: String,
+		item_id: String) -> bool:
+	var node := node_by_id(state, node_id)
+	if node.is_empty() or node_id == "base":
+		return false
+	if str(node.get("state", "")) != "visited":
+		return false
+	return int(spot_for(node, item_id).get("remaining", 0)) > 0
+
+
+## Regenerating spots (rocky places etc.) refill on the day
+## change (U.1); everything else keeps its remaining amount.
+func regenerate_spots(state: Dictionary) -> void:
+	for node in state.get("nodes", []):
+		if not node is Dictionary:
+			continue
+		for spot in node.get("spots", []):
+			if spot is Dictionary \
+					and bool(spot.get("regenerates", false)):
+				spot["remaining"] = int(spot.get("max",
+					spot.get("remaining", 0)))
 
 
 ## Advance a node's state; never moves backward (U.1).

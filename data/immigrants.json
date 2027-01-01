@@ -1,5 +1,5 @@
 {
-  "source": "docs/森のほとり、灯りの家_詳細仕様書_v1.32.md 付録U・H・第1部5章",
+  "source": "docs/森のほとり、灯りの家_詳細仕様書_v1.33.md 付録U・H・第1部5章",
   "rules": {
     "max_immigrants": 8,
     "candidates_presented_per_vacant_house": 2,
@@ -26,7 +26,13 @@
     ],
     "rumor_minute": 360,
     "meeting_minutes": 30,
-    "deliver_minutes": 30
+    "deliver_minutes": 30,
+    "stay_arrive_minute": 540,
+    "stay_meal_minute": 720,
+    "stay_leave_minute": 1080,
+    "migration_judge_minute": 540,
+    "stay_meal_food_item": "berries",
+    "stay_meal_food_amount": 1
   },
   "immigrants": [
     {
@@ -50,7 +56,10 @@
       "specialty": "鍛冶・道具の修理と改良",
       "meeting_area_kind": "base",
       "meeting_text": "獣道の入口で荷車の車輪を直そうとしている。",
-      "request_text": "木材と古い釘があれば直るんだ。"
+      "request_text": "木材と古い釘があれば直るんだ。",
+      "color": "b87333",
+      "stay_text": "いい場所だね",
+      "resident_text": "ここが私の家か"
     },
     {
       "id": "toruba",
@@ -72,7 +81,10 @@
       "specialty": "伐採・薪割り・木材の下ごしらえ",
       "meeting_area_kind": "bright_forest",
       "meeting_text": "明るい林で倒木に挟まれた荷車を動かそうとしている。",
-      "request_text": "荷車を一緒に動かしてくれると助かる。縄も2本いる。"
+      "request_text": "荷車を一緒に動かしてくれると助かる。縄も2本いる。",
+      "color": "6b8f4e",
+      "stay_text": "森の匂いがする。いい場所だ。",
+      "resident_text": "ここが俺の家か。"
     },
     {
       "id": "sedo",
@@ -95,7 +107,10 @@
       "specialty": "料理・保存食・食材の目利き",
       "meeting_area_kind": "base",
       "meeting_text": "小川のほとりで魚を焼いている。",
-      "request_text": "夕食にきのこと木の実があれば、ごちそうになる。"
+      "request_text": "夕食にきのこと木の実があれば、ごちそうになる。",
+      "color": "c46a3a",
+      "stay_text": "かまどの火加減がいいね。",
+      "resident_text": "台所を任せてくれ。"
     },
     {
       "id": "yona",
@@ -116,7 +131,10 @@
       "specialty": "畑仕事・種の選別・土づくり",
       "meeting_area_kind": "ruined_field",
       "meeting_text": "荒れた畑の跡で生き残った作物を探している。",
-      "request_text": "畑の跡の整地を手伝ってほしい。"
+      "request_text": "畑の跡の整地を手伝ってほしい。",
+      "color": "7a9e43",
+      "stay_text": "土がやわらかい。畑ができそう。",
+      "resident_text": "畑と一緒に暮らそう。"
     },
     {
       "id": "guren",
@@ -137,7 +155,10 @@
       "specialty": "薬草の採取と調合・手当て",
       "meeting_area_kind": "dark_forest",
       "meeting_text": "暗い森の入口で薬草を探している。",
-      "request_text": "薬草を5つ集めてくれると助かる。"
+      "request_text": "薬草を5つ集めてくれると助かる。",
+      "color": "5d7a8c",
+      "stay_text": "薬草の香りがする。静かでいい。",
+      "resident_text": "困ったら声をかけておくれ。"
     },
     {
       "id": "dan",
@@ -160,7 +181,10 @@
       "specialty": "建築・家具づくり・家の修理",
       "meeting_area_kind": "old_road",
       "meeting_text": "旧街道の廃墟で崩れた屋根を眺めている。",
-      "request_text": "廃墟の使える木材を一緒に運び出そう。"
+      "request_text": "廃墟の使える木材を一緒に運び出そう。",
+      "color": "8a6a42",
+      "stay_text": "家の造りを見せてもらったよ。",
+      "resident_text": "家は任せてくれ。"
     },
     {
       "id": "rou",
@@ -183,7 +207,10 @@
       "specialty": "狩り・罠・森の探索",
       "meeting_area_kind": "dark_forest",
       "meeting_text": "暗い森で罠にかかった影狼を逃がそうとしている。",
-      "request_text": "罠の材料に縄と木材がいる。"
+      "request_text": "罠の材料に縄と木材がいる。",
+      "color": "4e5d6b",
+      "stay_text": "獣の気配が遠い。安心できる。",
+      "resident_text": "森の見回りは任せて。"
     },
     {
       "id": "nora",
@@ -204,7 +231,10 @@
       "specialty": "織物・裁縫・布製品",
       "meeting_area_kind": "old_road",
       "meeting_text": "旧街道で破れた外套を繕いながら休んでいる。",
-      "request_text": "外套の修理に布が2枚いる。"
+      "request_text": "外套の修理に布が2枚いる。",
+      "color": "9e5d7a",
+      "stay_text": "風が気持ちいい。織り仕事がはかどりそう。",
+      "resident_text": "布仕事は任せてね。"
     }
   ],
   "item_names": {
@@ -278,6 +308,19 @@
     "house_rebound": "%sのシナリオが新しい空き家に紐づき直した。続きから進められる。",
     "field_work_row": "現地作業：%s（半日）",
     "field_work_done": "現地作業：済み",
-    "items_done": "渡す物：済み"
+    "items_done": "渡す物：済み",
+    "stay_arrived": "%sが一日滞在に来た。",
+    "stay_meal_bubble": "一緒に食べよう",
+    "stay_leave_no_house": "%sは夕方、元の場所へ帰った。滞在は完了した。",
+    "migration_missing": "%sはまだ移り住めない：%s",
+    "migration_missing_house": "入居可能な空き家",
+    "moved_in": "%sが移り住んだ",
+    "welcome_bubble": "今夜は歓迎の夕食だ",
+    "migration_food_warning": "食料の蓄えが少ない。迎えた後は採取を増やすとよい。",
+    "invite_button_move": "迎えに行く",
+    "invite_ordered": "明日、%sが来る。",
+    "invite_not_ready": "まだ移住条件が揃っていない。",
+    "stay_row": "一日滞在：済み",
+    "stay_pending_row": "一日滞在：お願い完了の翌朝9:00に来る"
   }
 }

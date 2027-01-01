@@ -1,10 +1,11 @@
 extends RefCounted
 ## Immigrant candidates beyond Mira (spec appendix U.3 / H):
 ## candidate slots tied to move-in-ready vacant houses, rumors
-## presenting at most two candidates, invite / meeting / request
-## as pure logic over plain dictionaries. Numbers and wording
-## live in data/immigrants.json; the main controller owns timing,
-## movement and UI. One-day stay and migration are U.5 step 3.
+## presenting at most two candidates, invite / meeting / request,
+## one-day stay and migration judgement (U.5 step 3) as pure logic
+## over plain dictionaries. Numbers and wording live in
+## data/immigrants.json; the main controller owns timing,
+## movement and UI.
 
 const CONFIG_PATH := "res://data/immigrants.json"
 
@@ -94,6 +95,22 @@ func deliver_minutes() -> int:
 	return int(rules.get("deliver_minutes", 30))
 
 
+func stay_arrive_minute() -> int:
+	return int(rules.get("stay_arrive_minute", 540))
+
+
+func stay_meal_minute() -> int:
+	return int(rules.get("stay_meal_minute", 720))
+
+
+func stay_leave_minute() -> int:
+	return int(rules.get("stay_leave_minute", 1080))
+
+
+func migration_judge_minute() -> int:
+	return int(rules.get("migration_judge_minute", 540))
+
+
 func default_candidate_state() -> Dictionary:
 	return {
 		"state": "",
@@ -107,6 +124,10 @@ func default_candidate_state() -> Dictionary:
 		"pending_action": "",
 		"pending_phase": "",
 		"remaining": 0,
+		"stay_day": -1,
+		"stay_ate": false,
+		"invite_day": -1,
+		"resident_day": -1,
 	}
 
 
@@ -114,13 +135,15 @@ func default_candidate_state() -> Dictionary:
 ## candidate system read as nobody presented yet, U.4). Unknown
 ## extra fields are kept for later stages.
 func normalize_state(saved: Variant) -> Dictionary:
-	# Existing slot / candidate dictionaries are filled in place
-	# and kept, so references the controller already holds stay
-	# the stored ones.
-	var result := {"slots": [], "candidates": {}}
-	if saved is Dictionary:
-		for key in saved:
-			result[key] = saved[key]
+	# The saved dictionary itself is filled in place and returned,
+	# so references the controller already holds (including a
+	# slots array it just assigned) stay the stored ones even
+	# when normalize runs again re-entrantly.
+	var result: Dictionary = saved if saved is Dictionary else {}
+	if not result.has("slots"):
+		result["slots"] = []
+	if not result.has("candidates"):
+		result["candidates"] = {}
 	if not result.get("slots") is Array:
 		result["slots"] = []
 	if not result.get("candidates") is Dictionary:
@@ -140,8 +163,11 @@ func normalize_state(saved: Variant) -> Dictionary:
 		entry["presented_count"] = int(entry.get("presented_count", 0))
 		entry["request_done_day"] = int(entry.get("request_done_day", -1))
 		entry["remaining"] = int(entry.get("remaining", 0))
+		entry["stay_day"] = int(entry.get("stay_day", -1))
+		entry["invite_day"] = int(entry.get("invite_day", -1))
+		entry["resident_day"] = int(entry.get("resident_day", -1))
 		for flag in ["deprioritized", "stay_done", "items_done",
-				"field_work_done"]:
+				"field_work_done", "stay_ate"]:
 			entry[flag] = bool(entry.get(flag, false))
 		if not str(entry.get("pending_action", "")) \
 				in ["visit", "deliver", "help"]:
@@ -317,3 +343,31 @@ func food_warning(food: int, resident_count: int) -> bool:
 	var needed := maxi(resident_count, 1) \
 		* int(rules.get("food_warning_threshold_per_resident", 3))
 	return food < needed
+
+
+## One-day stay is due the morning after the request finished,
+## at 9:00 (U.3/H.3, same shape as Mira's appendix S).
+func stay_due(entry: Dictionary, today: int, minute: int) -> bool:
+	return str(entry.get("state", "")) == "stay_wait" \
+		and today > int(entry.get("request_done_day", -1)) \
+		and minute >= stay_arrive_minute()
+
+
+## Migration judgement (H.5): the bound move-in-ready house and
+## the candidate's facilities are the only requirements. Food
+## only warns, water is not a condition. `missing` holds display
+## labels for whatever is short.
+func migration_check(house_ready: bool,
+		missing_facilities: Array, food: int,
+		resident_count: int) -> Dictionary:
+	var missing: Array[String] = []
+	if not house_ready:
+		missing.append(message("migration_missing_house",
+			"入居可能な空き家"))
+	for label in missing_facilities:
+		missing.append(str(label))
+	return {
+		"ready": missing.is_empty(),
+		"missing": missing,
+		"food_warning": food_warning(food, resident_count),
+	}

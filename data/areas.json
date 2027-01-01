@@ -1,5 +1,5 @@
 {
-  "source": "docs/森のほとり、灯りの家_詳細仕様書_v1.30.md 付録G・U（v1.31で実装）",
+  "source": "docs/森のほとり、灯りの家_詳細仕様書_v1.33.md 付録G・U（v1.31でエリアと小窓、v1.33で遠出採取を実装）",
   "rules": {
     "max_distance": 3,
     "total_areas_min": 12,
@@ -41,7 +41,15 @@
       "warding_lamp",
       "lookout",
       "signpost"
-    ]
+    ],
+    "far_gather": {
+      "minutes_per_item": 10,
+      "danger_without_light_speed_multiplier": 0.5,
+      "light_item": "torch",
+      "light_consumed_per_trip": 1,
+      "cave_without_light": "entrance_only_same_half_speed",
+      "injury_or_loss": false
+    }
   },
   "graph": {
     "total": 13,
@@ -314,7 +322,7 @@
   },
   "messages": {
     "map_title": "地図",
-    "map_hint": "訪問済みをクリックすると選んだフィールドになる。道標の指示は下から出す。",
+    "map_hint": "訪問済みをクリックすると選んだフィールドになる。道標の指示と、選んだフィールドの遠出採取は下から出す。",
     "unknown_name": "？",
     "survey_button": "道を調べる",
     "visit_button": "行ってみる",
@@ -325,6 +333,23 @@
     "deferred_evening": "18:00までに戻れないため、明日に持ち越す。",
     "selected": "選んだフィールド：%s",
     "known_info": "%s（%s）主な素材：%s。行ってみると訪問済みになる。",
-    "close_button": "閉じる"
+    "close_button": "閉じる",
+    "far_gather_button": "%sで%sを採る（残り%d）",
+    "far_gather_ordered": "%sへ%sを採りに行く指示を予約した（最大%d個）。",
+    "far_gather_done": "%sから%s×%dを持ち帰った。",
+    "far_gather_empty": "%sの%sはもう残っていない。",
+    "far_gather_danger_no_light": "灯りがないため、危険エリアでは採取がゆっくりになる。",
+    "far_gather_danger_light": "松明を持って行く。",
+    "far_gather_order_row": "遠出採取：%s・%s×%d",
+    "order_cancelled": "遠出採取の指示を取り消した。"
+  },
+  "item_names": {
+    "wood": "木材",
+    "branch": "枝",
+    "berries": "木の実",
+    "grass": "草",
+    "clay": "粘土",
+    "stone": "石",
+    "old_nail": "古い釘"
   }
 }

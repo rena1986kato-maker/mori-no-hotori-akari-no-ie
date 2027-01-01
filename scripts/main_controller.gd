@@ -23,6 +23,7 @@ const ImmigrantSystemScript = preload("res://scripts/simulation/immigrant_system
 const ImmigrantCandidateScript = preload("res://scripts/actors/immigrant_candidate.gd")
 const SeasonSystemScript = preload("res://scripts/simulation/season_system.gd")
 const RaidSystemScript = preload("res://scripts/simulation/raid_system.gd")
+const ExplorationSystemScript = preload("res://scripts/simulation/exploration_system.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -93,6 +94,8 @@ var _inventory: Dictionary = {
 	"iron_ingot": 0,
 	"lantern": 0,
 	"monster_material": 0,
+	# Exploration finds (appendix V.4).
+	"gem_crystal": 0,
 }
 var _pending_resource_id: String = ""
 var _harvest_orders: Array[Dictionary] = []
@@ -229,6 +232,9 @@ var _seasons = SeasonSystemScript.new()
 # Raids (appendix V.3): state in _world_extras["raids"]; the
 # ON/OFF switch is a global setting, not part of a save (V.5).
 var _raids = RaidSystemScript.new()
+# Exploration (appendix V.4): state in _world_extras["exploration"];
+# the trip itself rides the area-order queue as kind "explore".
+var _exploration = ExplorationSystemScript.new()
 var _raid_enabled: bool = true
 var _raid_toggle: CheckBox
 var _defense_panel: PanelContainer
@@ -250,6 +256,7 @@ static func _default_world_extras() -> Dictionary:
 		"travelers": {},
 		"records": {"gallery": [], "today": []},
 		"raids": {},
+		"exploration": {},
 	}
 
 func _ready() -> void:
@@ -286,6 +293,7 @@ func _load_simulation_config() -> void:
 	_immigrants.load_config()
 	_seasons.load_config()
 	_raids.load_config()
+	_exploration.load_config()
 	if _area_graph.is_empty():
 		_area_graph = _areas.normalize_state({})
 	var saved_settings: Dictionary = _saves.load_settings()
@@ -6218,17 +6226,24 @@ func _refresh_harvest_order_list() -> void:
 	var area_orders := _area_orders()
 	for index in range(area_orders.size()):
 		var area_order: Dictionary = area_orders[index]
-		if str(area_order.get("kind", "")) != "gather":
+		if str(area_order.get("kind", "")) not in ["gather", "explore"]:
 			continue
 		var gather_row := HBoxContainer.new()
 		gather_row.name = "FarGatherOrderRow_%d" % index
 		var gather_label := Label.new()
-		gather_label.text = _areas.message("far_gather_order_row",
-			"遠出採取：%s・%s×%d") % [
-			_areas.display_name(_area_state(),
-				str(area_order.get("to", ""))),
-			_areas.item_name(str(area_order.get("item_id", ""))),
-			int(area_order.get("quantity", 0))]
+		if str(area_order.get("kind", "")) == "explore":
+			gather_label.text = _exploration.message("order_row",
+				"探索：%s（危険度%d）") % [
+				_areas.display_name(_area_state(),
+					str(area_order.get("to", ""))),
+				int(area_order.get("danger", 0))]
+		else:
+			gather_label.text = _areas.message("far_gather_order_row",
+				"遠出採取：%s・%s×%d") % [
+				_areas.display_name(_area_state(),
+					str(area_order.get("to", ""))),
+				_areas.item_name(str(area_order.get("item_id", ""))),
+				int(area_order.get("quantity", 0))]
 		if bool(area_order.get("deferred", false)):
 			gather_label.text += "（明日に持ち越し）"
 		gather_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -6415,7 +6430,8 @@ func _refresh_inventory() -> void:
 	for seasonal in [["preserved_food", "保存食"],
 			["winter_clothes", "冬服"], ["charcoal", "炭"],
 			["iron_ingot", "鉄インゴット"], ["lantern", "ランタン"],
-			["monster_material", "魔物の素材"]]:
+			["monster_material", "魔物の素材"],
+			["gem_crystal", "宝石・水晶"]]:
 		var held_seasonal := int(_inventory.get(seasonal[0], 0))
 		if held_seasonal >= 1:
 			seasonal_parts.append("%s %d" % [seasonal[1], held_seasonal])
@@ -6570,6 +6586,71 @@ func order_far_gather(node_id: String, item_id: String,
 	return true
 
 
+
+## Exploration state, normalized in place. Old saves without the
+## section read as no trips yet (V.5).
+func _exploration_state() -> Dictionary:
+	var state = _world_extras.get("exploration", {})
+	if not state is Dictionary:
+		state = {}
+		_world_extras["exploration"] = state
+	if not state.has("count"):
+		state["count"] = 0
+	if not state.get("log") is Array:
+		state["log"] = []
+	if not state.get("explored_nodes") is Array:
+		state["explored_nodes"] = []
+	return state
+
+
+func get_exploration_state() -> Dictionary:
+	return _exploration_state().duplicate(true)
+
+
+## Preparation at hand right now, reserve excluded (V.4).
+func exploration_preparation(kind_id: String) -> Dictionary:
+	var reserve := get_reserve_settings()
+	var available: Dictionary = {}
+	for item_id in _inventory:
+		available[item_id] = maxi(int(_inventory[item_id])
+			- int(reserve.get(item_id, 0)), 0)
+	return _exploration.preparation(kind_id, available,
+		_object_kind_count("ward_lamp"))
+
+
+## Queue an exploration trip to a visited danger area (V.4).
+## Missing preparation is shown but never blocks the order.
+func order_exploration(node_id: String) -> bool:
+	var state := _area_state()
+	var node := _areas.node_by_id(state, node_id)
+	if node.is_empty() or str(node.get("state", "")) != "visited":
+		return false
+	var kind_id := str(node.get("kind", ""))
+	if not _exploration.is_explorable(kind_id):
+		return false
+	for existing in _area_orders():
+		if str(existing.get("kind", "")) == "explore" \
+				and str(existing.get("to", "")) == node_id:
+			return false
+	var danger := _exploration.danger_for(kind_id)
+	_area_orders().append({"kind": "explore", "from": "base",
+		"to": node_id, "danger": danger,
+		"phase": "waiting", "remaining": 0, "deferred": false})
+	var prep := exploration_preparation(kind_id)
+	_status_label.text = _exploration.message("ordered",
+		"%sへの探索指示を予約した（危険度%d）。") % [
+		_areas.display_name(state, node_id), danger]
+	_status_label.text += _exploration.message("prep_missing",
+		"足りない備え：%s。") % _exploration.missing_text(prep) \
+		if not (prep.get("missing", []) as Array).is_empty() \
+		else _exploration.message("prep_ready", "準備を確認した。")
+	add_notification("info", _status_label.text)
+	_refresh_map_panel()
+	_refresh_harvest_order_list()
+	_dispatch_area_order()
+	return true
+
+
 ## Cancel a queued far-gather order by its index in the area
 ## order queue (the instruction list's 取消 button).
 func cancel_area_order(index: int) -> bool:
@@ -6578,11 +6659,15 @@ func cancel_area_order(index: int) -> bool:
 		return false
 	var was_active := index == 0 \
 		and str(orders[0].get("phase", "")) in ["walking", "working"]
+	var cancelled_kind := str(orders[index].get("kind", ""))
 	orders.remove_at(index)
 	if was_active:
 		settler.stop_moving()
-	_status_label.text = _areas.message("order_cancelled",
-		"指示を取り消した。")
+	_status_label.text = _exploration.message("cancelled",
+		"探索の指示を取り消した。") \
+		if cancelled_kind == "explore" \
+		else _areas.message("order_cancelled",
+			"指示を取り消した。")
 	_refresh_map_panel()
 	_refresh_harvest_order_list()
 	if not _harvest_orders.is_empty():
@@ -6640,9 +6725,18 @@ func _far_gather_has_light(order: Dictionary) -> bool:
 ## harvest orders and Mira. An order that cannot return by 18:00
 ## stays queued for tomorrow with the reason shown (U.2/G.3).
 func _dispatch_area_order() -> bool:
-	if today_weather() == "storm":
-		return false
 	var orders := _area_orders()
+	if today_weather() == "storm":
+		if not orders.is_empty() \
+				and str(orders[0].get("kind", "")) == "explore" \
+				and str(orders[0].get("phase", "")) == "waiting" \
+				and not bool(orders[0].get("deferred", false)):
+			orders[0]["deferred"] = true
+			orders[0]["deferred_reason"] = "storm"
+			_status_label.text = _exploration.message(
+				"deferred_storm", "嵐のため、探索は明日に持ち越す。")
+			_refresh_map_panel()
+		return false
 	if orders.is_empty():
 		return false
 	var order: Dictionary = orders[0]
@@ -6655,7 +6749,22 @@ func _dispatch_area_order() -> bool:
 	var target := _areas.node_by_id(_area_state(),
 		str(order.get("to", "")))
 	var distance := int(target.get("distance", 1))
+	# Exploration does not depart on a raid-omen day (V.4).
+	if str(order.get("kind", "")) == "explore" and _raid_enabled \
+			and int(_raid_state().get("next_day", -1)) \
+				== _clock.total_day_index + 1:
+		if not bool(order.get("deferred", false)):
+			order["deferred"] = true
+			order["deferred_reason"] = "omen"
+			_status_label.text = _exploration.message(
+				"deferred_omen",
+				"襲撃の予兆があるため、探索は明日に持ち越す。")
+			_refresh_map_panel()
+			_refresh_harvest_order_list()
+		return false
 	var gather_minutes := 0
+	if str(order.get("kind", "")) == "explore":
+		gather_minutes = _exploration.onsite_minutes()
 	if str(order.get("kind", "")) == "gather":
 		if _far_gather_planned(order) <= 0:
 			orders.pop_front()
@@ -6677,6 +6786,7 @@ func _dispatch_area_order() -> bool:
 			today_weather() == "snow", is_unlocked("shortcut")):
 		if not bool(order.get("deferred", false)):
 			order["deferred"] = true
+			order["deferred_reason"] = "evening"
 			_status_label.text = _areas.message("deferred_evening",
 				"18:00までに戻れないため、明日に持ち越す。")
 			_refresh_map_panel()
@@ -6746,6 +6856,25 @@ func _begin_area_work() -> void:
 			_areas.gather_minutes(str(target.get("kind", "")),
 				planned, has_light),
 			today_weather() == "snow", is_unlocked("shortcut"))
+	elif kind == "explore":
+		# Preparation is settled at departure: one meal and a
+		# torch are consumed, rope and herbs come back (V.4).
+		var prep := exploration_preparation(
+			str(target.get("kind", "")))
+		order["prep"] = prep
+		order["residents"] = resident_count()
+		if bool(prep.get("has_food", false)):
+			var food_item := str(prep.get("food_item", ""))
+			_inventory[food_item] = int(
+				_inventory.get(food_item, 0)) - 1
+		if bool(prep.get("consume_torch", false)):
+			_inventory["torch"] = int(
+				_inventory.get("torch", 0)) - 1
+		_refresh_inventory()
+		order["remaining"] = _areas.order_minutes("explore",
+			int(target.get("distance", 1)),
+			_exploration.onsite_minutes(),
+			today_weather() == "snow", is_unlocked("shortcut"))
 	else:
 		order["remaining"] = _areas.travel_minutes(
 			int(target.get("distance", 1)),
@@ -6796,6 +6925,8 @@ func advance_area_orders(minutes: int) -> bool:
 			"%sから%s×%dを持ち帰った。") % [
 			_areas.display_name(state, to_id),
 			_areas.item_name(item_id), brought]
+	elif str(order.get("kind", "")) == "explore":
+		_complete_exploration(order, node, to_id)
 	else:
 		_areas.advance_state(state, to_id, "visited")
 		state["selected_field"] = to_id
@@ -6814,6 +6945,73 @@ func advance_area_orders(minutes: int) -> bool:
 	else:
 		_dispatch_area_order()
 	return true
+
+
+
+## Exploration return (V.4): discoveries into the inventory, a
+## record and a new gathering spot the first time a place is
+## explored deep, the trip in the saved log, and a report.
+func _complete_exploration(order: Dictionary, node: Dictionary,
+		to_id: String) -> void:
+	var kind_id := str(node.get("kind", ""))
+	var prep: Dictionary = order.get("prep", {})
+	if prep.is_empty():
+		prep = exploration_preparation(kind_id)
+	var state := _exploration_state()
+	var result := _exploration.discoveries(kind_id, prep,
+		int(order.get("residents", resident_count())),
+		int(_weather_state().get("seed", 0)),
+		int(state.get("count", 0)), to_id)
+	var items: Dictionary = result.get("items", {})
+	var parts: Array[String] = []
+	for item_id in items:
+		_inventory[item_id] = int(_inventory.get(item_id, 0)) \
+			+ int(items[item_id])
+		parts.append("%s×%d" % [
+			_exploration.item_name(str(item_id)),
+			int(items[item_id])])
+	_refresh_inventory()
+	var deep := bool(result.get("deep", false))
+	var first_deep := deep \
+		and not (state["explored_nodes"] as Array).has(to_id)
+	if first_deep:
+		(state["explored_nodes"] as Array).append(to_id)
+		var kind_data: Dictionary = _exploration.kinds.get(
+			kind_id, {})
+		_add_record("exploration_" + to_id,
+			str(kind_data.get("record_title", "探索の記録")),
+			str(kind_data.get("record_text", "")))
+		# A new gathering spot where the deep table points.
+		var deep_table: Array = kind_data.get("deep", [])
+		if not deep_table.is_empty():
+			var spot_item := str(deep_table[0])
+			if _areas.spot_for(node, spot_item).is_empty():
+				(node.get("spots", []) as Array).append({
+					"item": spot_item,
+					"remaining": int(_exploration.rules.get(
+						"new_spot_amount", 10)),
+					"max": int(_exploration.rules.get(
+						"new_spot_amount", 10))})
+	state["count"] = int(state.get("count", 0)) + 1
+	(state["log"] as Array).append({
+		"day": _clock.total_day_index, "node_id": to_id,
+		"kind": kind_id, "danger": _exploration.danger_for(kind_id),
+		"deep": deep, "items": items.duplicate(true)})
+	var area_name := _areas.display_name(_area_state(), to_id)
+	_status_label.text = _exploration.message("report",
+		"%sの探索から帰った。%sを持ち帰った。") % [
+		area_name, "・".join(parts)] if not parts.is_empty() \
+		else _exploration.message("report_empty",
+			"%sの探索から帰った。") % area_name
+	_status_label.text += _exploration.message("deep",
+		"奥まで進んだ。") if deep else _exploration.message(
+			"entrance_only", "入口付近だけを見て帰った。")
+	if first_deep:
+		_status_label.text += _exploration.message("new_spot",
+			"新しい採取地点も見つけた。")
+		_status_label.text += _exploration.message(
+			"record_added", "記録をギャラリーに加えた。")
+	autosave_now("exploration_return")
 
 
 func _build_map_panel(canvas: CanvasLayer) -> void:
@@ -6970,20 +7168,52 @@ func _refresh_map_panel() -> void:
 			gather_button.pressed.connect(order_far_gather.bind(
 				get_selected_field(), item_id))
 			_map_actions_box.add_child(gather_button)
+	if not selected_node.is_empty() \
+			and get_selected_field() != "base" \
+			and str(selected_node.get("state", "")) == "visited" \
+			and _exploration.is_explorable(
+				str(selected_node.get("kind", ""))):
+		var explore_kind := str(selected_node.get("kind", ""))
+		var explore_text := _exploration.message("button",
+			"%sを探索する（危険度%d）") % [
+			_areas.display_name(state, get_selected_field()),
+			_exploration.danger_for(explore_kind)]
+		var explore_prep := exploration_preparation(explore_kind)
+		if not (explore_prep.get("missing", []) as Array).is_empty():
+			explore_text += "（足りない備え：%s）" \
+				% _exploration.missing_text(explore_prep)
+		lines.append(explore_text)
+		var explore_button := Button.new()
+		explore_button.name = "MapExplore"
+		explore_button.text = explore_text
+		_style_button(explore_button)
+		explore_button.pressed.connect(order_exploration.bind(
+			get_selected_field()))
+		_map_actions_box.add_child(explore_button)
 	for order in _area_orders():
 		var order_label_text := _areas.message("survey_button",
 			"道を調べる") if str(order.get("kind", "")) == "survey" \
 			else _areas.message("visit_button", "行ってみる")
-		if str(order.get("kind", "")) == "gather":
+		if str(order.get("kind", "")) == "explore":
+			order_label_text = _exploration.message("order_row",
+				"探索：%s（危険度%d）") % [
+				_areas.display_name(state, str(order.get("to", ""))),
+				int(order.get("danger", 0))]
+		elif str(order.get("kind", "")) == "gather":
 			order_label_text = _areas.message("far_gather_order_row",
 				"遠出採取：%s・%s×%d") % [
 				_areas.display_name(state, str(order.get("to", ""))),
 				_areas.item_name(str(order.get("item_id", ""))),
 				int(order.get("quantity", 0))]
+		var deferred_text := ""
+		if bool(order.get("deferred", false)):
+			deferred_text = _exploration.message(
+				"deferred_" + str(order.get(
+					"deferred_reason", "evening")),
+				_areas.message("deferred_evening",
+					"18:00までに戻れないため、明日に持ち越す。"))
 		var order_text := "指示中：%s%s" % [order_label_text,
-			_areas.message("deferred_evening",
-				"18:00までに戻れないため、明日に持ち越す。")
-				if bool(order.get("deferred", false)) else ""]
+			deferred_text]
 		lines.append(order_text)
 		var order_label := Label.new()
 		order_label.text = order_text
@@ -7043,6 +7273,7 @@ func start_new_game() -> void:
 		"announced_event_day": -1, "storm_announced_day": -1}
 	_world_extras["unlocks"] = {}
 	_world_extras["raids"] = {}
+	_world_extras["exploration"] = {}
 	_refresh_map_panel()
 	_update_mini_title()
 	_game_started = true
@@ -7204,6 +7435,7 @@ func snapshot_world() -> Dictionary:
 	_immigrant_state()
 	_rita_state()
 	_raid_state()
+	_exploration_state()
 	for key in _world_extras:
 		world[key] = _world_extras[key].duplicate(true) \
 			if _world_extras[key] is Dictionary or _world_extras[key] is Array \

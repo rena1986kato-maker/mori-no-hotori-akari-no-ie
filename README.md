@@ -191,3 +191,20 @@ shift a raid to a later day. Fence, gate and watchtower recipes
 and the charcoal / iron ingot / lantern / ward lamp crafting
 chain are connected (the ward lamp needs Elma's teaching or
 winter handwork).
+
+Exploration (spec v1.37 appendix V.5 step 3,
+`data/exploration.json`, `scripts/simulation/exploration_system.gd`,
+`tests/test_exploration.gd`): visited danger areas (dark forest,
+cave, marsh, ruined village, rocky mountain) can be explored from
+the map. Preparation (one meal, light, rope, herbs, reserve
+excluded) is checked when ordering and missing items are shown
+without blocking departure; a meal and a torch are consumed on
+departure (lantern / ward lamp reusable, rope and herbs return).
+Trips take the appendix G travel time plus 120 minutes on site and
+must return by 18:00; storm and raid-omen days defer them.
+Discoveries are deterministic, capped at a carry of 5, and fall
+back to entrance-only finds when required preparation is missing
+or danger 3 lacks a companion or full equipment. The first deep
+trip to a place adds a gallery record and a new gathering spot.
+Exploration records and queued trips are saved; old saves read as
+no trips yet. This completes stage 3 of the migration plan.

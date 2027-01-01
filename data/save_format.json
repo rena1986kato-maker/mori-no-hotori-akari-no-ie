@@ -54,7 +54,8 @@
     "merchant_rita",
     "travelers",
     "records",
-    "raids"
+    "raids",
+    "exploration"
   ],
   "world_state_wired": true
 }

@@ -37,6 +37,8 @@ const TravelerPanelTextScript = preload(
 	"res://scripts/ui/traveler_panel_text.gd")
 const RitaPanelTextScript = preload(
 	"res://scripts/ui/rita_panel_text.gd")
+const MapPanelTextScript = preload(
+	"res://scripts/ui/map_panel_text.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -6859,9 +6861,9 @@ func _refresh_map_panel() -> void:
 		_map_area.add_child(line)
 	for node in state.get("nodes", []):
 		var node_id := str(node.get("id", ""))
-		var label := _areas.display_name(state, node_id)
-		if node_id == get_selected_field():
-			label = "★" + label
+		var label := MapPanelTextScript.node_label(
+			_areas.display_name(state, node_id),
+			node_id == get_selected_field())
 		lines.append(label)
 		var button := Button.new()
 		button.name = "MapNode_" + node_id
@@ -6881,12 +6883,10 @@ func _refresh_map_panel() -> void:
 		child.queue_free()
 	for action in _areas.frontier_actions(state):
 		var kind := str(action.get("kind", ""))
-		var text := "道標：%s → %s：%s" % [
+		var text := MapPanelTextScript.frontier_action_text(
+			_areas.message, kind,
 			_areas.display_name(state, str(action.get("from", ""))),
-			_areas.display_name(state, str(action.get("to", ""))),
-			_areas.message("survey_button", "道を調べる")
-				if kind == "survey"
-				else _areas.message("visit_button", "行ってみる")]
+			_areas.display_name(state, str(action.get("to", ""))))
 		lines.append(text)
 		var action_button := Button.new()
 		action_button.name = "MapAction_%s_%s" % [kind,
@@ -6907,14 +6907,13 @@ func _refresh_map_panel() -> void:
 					or int(spot.get("remaining", 0)) <= 0:
 				continue
 			var item_id := str(spot.get("item", ""))
-			var gather_text := _areas.message("far_gather_button",
-				"%sで%sを採る（残り%d）") % [
+			var gather_text := MapPanelTextScript.far_gather_text(
+				_areas.message,
 				_areas.display_name(state, get_selected_field()),
 				_areas.item_name(item_id),
-				int(spot.get("remaining", 0))]
-			if _areas.is_danger_kind(
-					str(selected_node.get("kind", ""))):
-				gather_text += "（危険：灯りがないとゆっくり）"
+				int(spot.get("remaining", 0)),
+				_areas.is_danger_kind(
+					str(selected_node.get("kind", ""))))
 			lines.append(gather_text)
 			var gather_button := Button.new()
 			gather_button.name = "MapGather_%s" % item_id
@@ -6929,14 +6928,13 @@ func _refresh_map_panel() -> void:
 			and _exploration.is_explorable(
 				str(selected_node.get("kind", ""))):
 		var explore_kind := str(selected_node.get("kind", ""))
-		var explore_text := _exploration.message("button",
-			"%sを探索する（危険度%d）") % [
-			_areas.display_name(state, get_selected_field()),
-			_exploration.danger_for(explore_kind)]
 		var explore_prep := exploration_preparation(explore_kind)
-		if not (explore_prep.get("missing", []) as Array).is_empty():
-			explore_text += "（足りない備え：%s）" \
-				% _exploration.missing_text(explore_prep)
+		var explore_text := MapPanelTextScript.explore_text(
+			_exploration.message,
+			_areas.display_name(state, get_selected_field()),
+			_exploration.danger_for(explore_kind),
+			explore_prep.get("missing", []),
+			_exploration.missing_text(explore_prep))
 		lines.append(explore_text)
 		var explore_button := Button.new()
 		explore_button.name = "MapExplore"
@@ -6946,29 +6944,11 @@ func _refresh_map_panel() -> void:
 			get_selected_field()))
 		_map_actions_box.add_child(explore_button)
 	for order in _area_orders():
-		var order_label_text := _areas.message("survey_button",
-			"道を調べる") if str(order.get("kind", "")) == "survey" \
-			else _areas.message("visit_button", "行ってみる")
-		if str(order.get("kind", "")) == "explore":
-			order_label_text = _exploration.message("order_row",
-				"探索：%s（危険度%d）") % [
-				_areas.display_name(state, str(order.get("to", ""))),
-				int(order.get("danger", 0))]
-		elif str(order.get("kind", "")) == "gather":
-			order_label_text = _areas.message("far_gather_order_row",
-				"遠出採取：%s・%s×%d") % [
-				_areas.display_name(state, str(order.get("to", ""))),
-				_areas.item_name(str(order.get("item_id", ""))),
-				int(order.get("quantity", 0))]
-		var deferred_text := ""
-		if bool(order.get("deferred", false)):
-			deferred_text = _exploration.message(
-				"deferred_" + str(order.get(
-					"deferred_reason", "evening")),
-				_areas.message("deferred_evening",
-					"18:00までに戻れないため、明日に持ち越す。"))
-		var order_text := "指示中：%s%s" % [order_label_text,
-			deferred_text]
+		var order_text := MapPanelTextScript.order_row_text(
+			_areas.message, _exploration.message, order,
+			_areas.display_name(state, str(order.get("to", ""))),
+			_areas.item_name(str(order.get("item_id", "")))
+				if str(order.get("kind", "")) == "gather" else "")
 		lines.append(order_text)
 		var order_label := Label.new()
 		order_label.text = order_text

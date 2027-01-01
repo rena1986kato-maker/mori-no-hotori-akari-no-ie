@@ -28,6 +28,7 @@ const VisualSystemScript = preload("res://scripts/world/visual_system.gd")
 const HudStyleScript = preload("res://scripts/ui/hud_style.gd")
 const ShortageTextScript = preload("res://scripts/ui/shortage_text.gd")
 const PanelWidgetsScript = preload("res://scripts/ui/panel_widgets.gd")
+const InventoryTextScript = preload("res://scripts/ui/inventory_text.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -6309,50 +6310,22 @@ func _on_settler_arrived() -> void:
 	_status_label.text = "%sを1個集めた。残り%d個。" % [result.get("name", "素材"), result.get("remaining", 0)]
 
 func _refresh_inventory() -> void:
-	_inventory_label.text = "在庫　木材 %d　枝 %d　石 %d\n　　　草 %d　粘土 %d　木の実 %d\n　　　板材 %d　石材 %d　松明 %d　古い釘 %d" % [
-		_inventory["wood"], _inventory["branch"], _inventory["stone"],
-		_inventory["grass"], _inventory["clay"], _inventory["berries"], _inventory["plank"],
-		int(_inventory.get("stone_material", 0)),
-		int(_inventory.get("torch", 0)), int(_inventory.get("old_nail", 0))
-	]
-	_inventory_label.text += "\n" + _rita.message("money",
-		"所持金：銅貨%d枚") % get_money_copper()
-	var trade_parts: Array[String] = []
-	for entry in _rita.config.get("inventory_display", []):
-		var trade_id := str(entry.get("id", ""))
-		var held := int(_inventory.get(trade_id, 0))
-		if held >= 1:
-			trade_parts.append("%s %d" % [
-				str(entry.get("name", trade_id)), held])
-	if not trade_parts.is_empty():
-		_inventory_label.text += "\n　　　" + "　".join(trade_parts)
-	var request_parts: Array[String] = []
-	for request_id in ["rope", "mushroom", "herb"]:
-		var held_count := int(_inventory.get(request_id, 0))
-		if held_count >= 1:
-			request_parts.append("%s %d" % [
-				_immigrants.item_name(request_id), held_count])
-	if not request_parts.is_empty():
-		_inventory_label.text += "\n　　　" + "　".join(request_parts)
-	var seasonal_parts: Array[String] = []
-	for seasonal in [["preserved_food", "保存食"],
-			["winter_clothes", "冬服"], ["charcoal", "炭"],
-			["iron_ingot", "鉄インゴット"], ["lantern", "ランタン"],
-			["monster_material", "魔物の素材"],
-			["gem_crystal", "宝石・水晶"]]:
-		var held_seasonal := int(_inventory.get(seasonal[0], 0))
-		if held_seasonal >= 1:
-			seasonal_parts.append("%s %d" % [seasonal[1], held_seasonal])
-	if not seasonal_parts.is_empty():
-		_inventory_label.text += "\n　　　" + "　".join(seasonal_parts)
+	var axe_line := ""
 	if bool(_mira_state().get("axe_sharpened", false)):
-		_inventory_label.text += "\n" + str(_mira.stay.get(
+		axe_line = str(_mira.stay.get(
 			"axe_name_sharpened", "ガルドの斧（研いだ）")) \
 			+ "　伐採速度×%.1f" % _mira.axe_speed_multiplier(_mira_state())
+	_inventory_label.text = InventoryTextScript.inventory_text(
+		_inventory,
+		_rita.message("money", "所持金：銅貨%d枚") % get_money_copper(),
+		_rita.config.get("inventory_display", []),
+		{"rope": _immigrants.item_name("rope"),
+			"mushroom": _immigrants.item_name("mushroom"),
+			"herb": _immigrants.item_name("herb")},
+		axe_line)
 	_refresh_goal_card(false)
 	_refresh_mira_panel()
 	_refresh_immigrant_panel()
-
 
 
 

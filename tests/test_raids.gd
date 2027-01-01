@@ -191,12 +191,16 @@ func _run() -> void:
 	main._inventory["wood"] = 5
 	main._inventory["monster_material"] = 0
 	var state: Dictionary = main._raid_state()
-	state["next_day"] = next_day + 14
-	state["omen_for_day"] = -1
-	state["threat"] = 0
-	_set_day(main, next_day + 13, 1080)
+	# The world seed is random, so pin this raid the way the fence
+	# test below does: an unblocked day and threat 1, instead of
+	# re-rolling threat / storm shifting at the omen.
+	var full_raid_day: int = main._shift_raid_day(next_day + 14)
+	state["next_day"] = full_raid_day
+	state["omen_for_day"] = full_raid_day
+	state["threat"] = 1
+	_set_day(main, full_raid_day - 1, 1080)
 	main.check_raid_events()
-	_set_day(main, next_day + 14, 300)
+	_set_day(main, full_raid_day, 300)
 	main.check_raid_events()
 	result = main.get_raid_state()["last_result"]
 	_check(str(result.get("outcome", "")) == "full",

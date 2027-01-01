@@ -33,6 +33,8 @@ const DefensePanelTextScript = preload("res://scripts/ui/defense_panel_text.gd")
 const MiraPanelTextScript = preload("res://scripts/ui/mira_panel_text.gd")
 const ImmigrantPanelTextScript = preload(
 	"res://scripts/ui/immigrant_panel_text.gd")
+const TravelerPanelTextScript = preload(
+	"res://scripts/ui/traveler_panel_text.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -4799,49 +4801,34 @@ func _refresh_traveler_panel() -> void:
 		_traveler_panel_box.remove_child(child)
 		child.queue_free()
 	var current := _traveler_current()
-	var lines: Array[String] = []
 	if current.is_empty():
 		_traveler_panel_text = ""
 		return
 	var group_id := str(current.get("group_id", ""))
-	var row := _travelers.group_row(group_id)
-	var title := _travelers.message("panel_title", "旅人：%s") \
-		% str(row.get("name", ""))
-	lines.append(title)
-	_traveler_panel_label(title, 16, Color("f5d9a0"))
-	var greeting := str(row.get("greeting", ""))
-	lines.append(greeting)
-	_traveler_panel_label(greeting, 12, Color("b8a888"))
-	var phase := str(current.get("phase", ""))
-	if phase == "waiting":
-		var status := _travelers.message("waiting_status", "")
-		lines.append(status)
-		_traveler_panel_label(status, 12)
-		_traveler_panel_button(_travelers.message("welcome_button",
-			"迎える（%d泊）") % _travelers.stay_nights(group_id),
-			choose_traveler.bind("welcome"))
-		_traveler_panel_button(_travelers.message("meal_button",
-			"食事だけ"), choose_traveler.bind("meal"))
-		_traveler_panel_button(_travelers.message("decline_button",
-			"見送る"), choose_traveler.bind("decline"))
-	elif phase == "staying":
-		var night: int = _clock.total_day_index \
-			- int(current.get("arrival_day", 0)) + 1
-		var status := _travelers.message("staying_status",
-			"%sは滞在中。") % [str(row.get("name", "")), night,
-			_travelers.stay_nights(group_id)]
-		lines.append(status)
-		_traveler_panel_label(status, 12)
-	elif phase == "departing":
-		var status := _travelers.message("departing_status",
-			"%sは出発の朝だ。") % str(row.get("name", ""))
-		lines.append(status)
-		_traveler_panel_label(status, 12)
-		_traveler_panel_button(_travelers.message("bento_button",
-			"弁当を持たせる"), give_traveler_bento,
-			bool(current.get("bento", false)))
-	_traveler_panel_button(_travelers.message("close_button",
-		"閉じる"), close_traveler_panel)
+	var night: int = _clock.total_day_index \
+		- int(current.get("arrival_day", 0)) + 1
+	var content := TravelerPanelTextScript.panel_content(
+		_travelers.message, _travelers.group_row(group_id),
+		str(current.get("phase", "")), night,
+		_travelers.stay_nights(group_id),
+		bool(current.get("bento", false)))
+	var lines: Array[String] = []
+	lines.assign(content["lines"])
+	_traveler_panel_label(lines[0], 16, Color("f5d9a0"))
+	_traveler_panel_label(lines[1], 12, Color("b8a888"))
+	if lines.size() > 2:
+		_traveler_panel_label(lines[2], 12)
+	for button in content["buttons"]:
+		var action := str(button["action"])
+		var callable: Callable
+		if action == "bento":
+			callable = give_traveler_bento
+		elif action == "close":
+			callable = close_traveler_panel
+		else:
+			callable = choose_traveler.bind(action)
+		_traveler_panel_button(str(button["label"]), callable,
+			bool(button["disabled"]))
 	_traveler_panel_text = "\n".join(lines)
 
 

@@ -27,6 +27,7 @@ const ExplorationSystemScript = preload("res://scripts/simulation/exploration_sy
 const VisualSystemScript = preload("res://scripts/world/visual_system.gd")
 const HudStyleScript = preload("res://scripts/ui/hud_style.gd")
 const ShortageTextScript = preload("res://scripts/ui/shortage_text.gd")
+const PanelWidgetsScript = preload("res://scripts/ui/panel_widgets.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -1607,12 +1608,10 @@ func defense_panel_text() -> String:
 	return _defense_panel_text
 
 
+# Panel label/button builders live in scripts/ui/panel_widgets.gd
+# (controller split step 3). Delegates keep old names and defaults.
 func _defense_panel_label(text: String, size: int = 13) -> void:
-	var label := Label.new()
-	label.text = text
-	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_style_label(label, size)
-	_defense_panel_box.add_child(label)
+	PanelWidgetsScript.add_label(_defense_panel_box, text, size)
 
 
 func _refresh_defense_panel() -> void:
@@ -2785,23 +2784,12 @@ func mira_panel_text() -> String:
 
 func _mira_panel_label(text: String, size: int = 14,
 		color: Color = Color("ece1c8")) -> Label:
-	var label := Label.new()
-	label.text = text
-	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_style_label(label, size, color)
-	_mira_panel_box.add_child(label)
-	return label
+	return PanelWidgetsScript.add_label(_mira_panel_box, text, size, color)
 
 
 func _mira_panel_button(text: String, action: Callable,
 		disabled: bool = false) -> Button:
-	var button := Button.new()
-	button.text = text
-	button.disabled = disabled
-	_style_button(button)
-	button.pressed.connect(action)
-	_mira_panel_box.add_child(button)
-	return button
+	return PanelWidgetsScript.add_button(_mira_panel_box, text, action, disabled)
 
 
 ## Name / job / specialty / current state / next operation, the
@@ -3703,23 +3691,12 @@ func immigrant_panel_text() -> String:
 
 func _immigrant_panel_label(text: String, size: int = 13,
 		color: Color = Color("ece1c8")) -> Label:
-	var label := Label.new()
-	label.text = text
-	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_style_label(label, size, color)
-	_immigrant_panel_box.add_child(label)
-	return label
+	return PanelWidgetsScript.add_label(_immigrant_panel_box, text, size, color)
 
 
 func _immigrant_panel_button(text: String, action: Callable,
 		disabled: bool = false) -> Button:
-	var button := Button.new()
-	button.text = text
-	button.disabled = disabled
-	_style_button(button)
-	button.pressed.connect(action)
-	_immigrant_panel_box.add_child(button)
-	return button
+	return PanelWidgetsScript.add_button(_immigrant_panel_box, text, action, disabled)
 
 
 ## One candidate card: name / job / specialty / meeting place /
@@ -4203,12 +4180,7 @@ func decline_rita_order() -> bool:
 
 func _rita_panel_label(text: String, size: int = 13,
 		color: Color = Color("ece1c8")) -> Label:
-	var label := Label.new()
-	label.text = text
-	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_style_label(label, size, color)
-	_rita_panel_box.add_child(label)
-	return label
+	return PanelWidgetsScript.add_label(_rita_panel_box, text, size, color)
 
 
 func _rita_basket_row(label_text: String, count: int,
@@ -4889,21 +4861,12 @@ func traveler_panel_text() -> String:
 
 func _traveler_panel_label(text: String, size: int = 13,
 		color: Color = Color("ece1c8")) -> void:
-	var label := Label.new()
-	label.text = text
-	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_style_label(label, size, color)
-	_traveler_panel_box.add_child(label)
+	PanelWidgetsScript.add_label(_traveler_panel_box, text, size, color)
 
 
 func _traveler_panel_button(text: String, action: Callable,
 		disabled: bool = false) -> void:
-	var button := Button.new()
-	button.text = text
-	button.disabled = disabled
-	_style_button(button)
-	button.pressed.connect(action)
-	_traveler_panel_box.add_child(button)
+	PanelWidgetsScript.add_button(_traveler_panel_box, text, action, disabled)
 
 
 func _refresh_traveler_panel() -> void:

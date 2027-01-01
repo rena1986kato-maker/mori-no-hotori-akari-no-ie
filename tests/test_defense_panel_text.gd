@@ -39,11 +39,13 @@ func _run() -> void:
 		_message, false, {}, _context(),
 		{"campfire": 0.0, "ward_lamp": 0.0, "people": 1.0,
 			"total": 1.0})
-	_check(plain == [
+	var plain_expected: Array[String] = [
 		"備え（防衛値）", "襲撃はOFFになっている。", "柵がない。",
 		"焚き火がない。", "魔除けの灯りがない。", "見張り台。",
 		"住人1人：+1.0", "防衛値の合計：1.0",
-	] as Array[String], "plain defence panel text unchanged")
+	]
+	_check(plain == plain_expected,
+		"plain defence panel text unchanged")
 
 	# Omen night with everything present, dog, solo path and
 	# broken fences: the conditional lines all appear in order.
@@ -62,13 +64,15 @@ func _run() -> void:
 		_message, true, state, context,
 		{"campfire": 1.0, "ward_lamp": 2.0, "people": 3.0,
 			"total": 9.5})
-	_check(full == [
+	var full_expected: Array[String] = [
 		"備え（防衛値）", "今夜、脅威度2の襲撃が来そうだ。",
 		"柵がある。", "焚き火。", "魔除けの灯り2基：+2.0",
 		"見張り台。", "住人3人：+3.0", "犬：+1.0",
 		"一人の道：設備の防衛値×1.5", "壊れた柵が2か所ある。",
 		"防衛値の合計：9.5",
-	] as Array[String], "full defence panel text unchanged")
+	]
+	_check(full == full_expected,
+		"full defence panel text unchanged")
 
 	# No omen yet: the "still far off" line instead.
 	var waiting: Array[String] = DefensePanelTextScript.panel_lines(

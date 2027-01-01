@@ -1,5 +1,5 @@
 {
-  "source": "docs/森のほとり、灯りの家_詳細仕様書_v1.11.md 付録H・第1部5章",
+  "source": "docs/森のほとり、灯りの家_詳細仕様書_v1.32.md 付録U・H・第1部5章",
   "rules": {
     "max_immigrants": 8,
     "candidates_presented_per_vacant_house": 2,
@@ -17,12 +17,16 @@
     "residents_leave": false,
     "states": [
       "rumor",
-      "awaiting_meeting",
+      "invited",
       "request",
-      "one_day_stay",
-      "awaiting_migration",
+      "stay_wait",
+      "stay",
+      "move_wait",
       "resident"
-    ]
+    ],
+    "rumor_minute": 360,
+    "meeting_minutes": 30,
+    "deliver_minutes": 30
   },
   "immigrants": [
     {
@@ -42,7 +46,11 @@
       "migration_conditions": [
         "vacant_house",
         "stove"
-      ]
+      ],
+      "specialty": "鍛冶・道具の修理と改良",
+      "meeting_area_kind": "base",
+      "meeting_text": "獣道の入口で荷車の車輪を直そうとしている。",
+      "request_text": "木材と古い釘があれば直るんだ。"
     },
     {
       "id": "toruba",
@@ -60,7 +68,11 @@
       },
       "migration_conditions": [
         "vacant_house"
-      ]
+      ],
+      "specialty": "伐採・薪割り・木材の下ごしらえ",
+      "meeting_area_kind": "bright_forest",
+      "meeting_text": "明るい林で倒木に挟まれた荷車を動かそうとしている。",
+      "request_text": "荷車を一緒に動かしてくれると助かる。縄も2本いる。"
     },
     {
       "id": "sedo",
@@ -79,7 +91,11 @@
       "migration_conditions": [
         "vacant_house",
         "stove"
-      ]
+      ],
+      "specialty": "料理・保存食・食材の目利き",
+      "meeting_area_kind": "base",
+      "meeting_text": "小川のほとりで魚を焼いている。",
+      "request_text": "夕食にきのこと木の実があれば、ごちそうになる。"
     },
     {
       "id": "yona",
@@ -96,7 +112,11 @@
       "migration_conditions": [
         "vacant_house",
         "field_plot"
-      ]
+      ],
+      "specialty": "畑仕事・種の選別・土づくり",
+      "meeting_area_kind": "ruined_field",
+      "meeting_text": "荒れた畑の跡で生き残った作物を探している。",
+      "request_text": "畑の跡の整地を手伝ってほしい。"
     },
     {
       "id": "guren",
@@ -113,7 +133,11 @@
       },
       "migration_conditions": [
         "vacant_house"
-      ]
+      ],
+      "specialty": "薬草の採取と調合・手当て",
+      "meeting_area_kind": "dark_forest",
+      "meeting_text": "暗い森の入口で薬草を探している。",
+      "request_text": "薬草を5つ集めてくれると助かる。"
     },
     {
       "id": "dan",
@@ -132,7 +156,11 @@
       },
       "migration_conditions": [
         "vacant_house"
-      ]
+      ],
+      "specialty": "建築・家具づくり・家の修理",
+      "meeting_area_kind": "old_road",
+      "meeting_text": "旧街道の廃墟で崩れた屋根を眺めている。",
+      "request_text": "廃墟の使える木材を一緒に運び出そう。"
     },
     {
       "id": "rou",
@@ -151,7 +179,11 @@
       "migration_conditions": [
         "vacant_house",
         "fence"
-      ]
+      ],
+      "specialty": "狩り・罠・森の探索",
+      "meeting_area_kind": "dark_forest",
+      "meeting_text": "暗い森で罠にかかった影狼を逃がそうとしている。",
+      "request_text": "罠の材料に縄と木材がいる。"
     },
     {
       "id": "nora",
@@ -168,7 +200,84 @@
       },
       "migration_conditions": [
         "vacant_house"
-      ]
+      ],
+      "specialty": "織物・裁縫・布製品",
+      "meeting_area_kind": "old_road",
+      "meeting_text": "旧街道で破れた外套を繕いながら休んでいる。",
+      "request_text": "外套の修理に布が2枚いる。"
     }
-  ]
+  ],
+  "item_names": {
+    "wood": "木材",
+    "rope": "縄",
+    "mushroom": "きのこ",
+    "berries": "木の実",
+    "herb": "薬草",
+    "cloth": "布",
+    "old_nail": "古い釘"
+  },
+  "facility_labels": {
+    "vacant_house": "入居可能な空き家",
+    "stove": "かまど",
+    "field_plot": "畑の区画",
+    "fence": "柵"
+  },
+  "state_labels": {
+    "rumor": "噂が届いている",
+    "invited": "出会い待ち",
+    "request": "お願い中",
+    "stay_wait": "一日滞在待ち",
+    "stay": "一日滞在中",
+    "move_wait": "移住待ち",
+    "resident": "住人"
+  },
+  "next_operations": {
+    "rumor": "空き家をクリックして1人を招待する",
+    "invited": "「会いに行く」指示を出す",
+    "request": "お願いをかなえる（渡す／手伝いに行く）",
+    "stay_wait": "お願い完了の翌朝9:00に一日滞在へ来る",
+    "stay": "滞在を見守る",
+    "move_wait": "条件を揃えて「迎えに行く」",
+    "resident": "住人として暮らしている"
+  },
+  "messages": {
+    "rumor_notification": "空き家の噂が届いた。%sが暮らしを探しているらしい。空き家をクリックすると選べる。",
+    "rumor_panel_title": "移民候補の噂",
+    "candidate_panel_title": "移民候補",
+    "slot_waiting": "噂はまだ届いていない。入居可能な空き家ができた翌朝に届く。",
+    "slot_closed": "今は迎えないことにしている。「噂を聞く」でいつでも再び聞ける。",
+    "slot_active": "%sのシナリオが進行中。",
+    "no_candidates": "近くの噂は聞き尽くした。道標を調べると、新しい出会いがあるかもしれない。",
+    "unknown_somewhere": "まだ見ぬ土地に、暮らしを探す人がいるらしい。",
+    "concurrent_full": "同時に進められる招待は2人まで。進行中の1人が移住したら次の噂が届く。",
+    "invite_button": "%sを招待する",
+    "decline_button": "今は迎えない",
+    "hear_rumor_button": "噂を聞く",
+    "visit_button": "会いに行く",
+    "deliver_button": "渡す",
+    "help_button": "手伝いに行く",
+    "cancel_order_button": "指示を取り消す",
+    "close_button": "閉じる",
+    "gather_button": "%sの採取指示を出す",
+    "invited": "%sを招待した。出会いの場所へ会いに行こう。",
+    "meeting_done": "%sと出会った。",
+    "request_done": "%sのお願いがかなった。翌朝、一日滞在に来る。",
+    "deliver_done": "%sに材料を渡した。",
+    "help_done": "%sの手伝いが終わった。",
+    "request_short": "材料がまだ足りない。",
+    "deliver_short": "材料が足りなくなっていた。",
+    "order_cancelled": "候補者への指示を取り消した。",
+    "visit_ordered": "%sに会いに行く指示を予約した。",
+    "deliver_ordered": "材料を%sに渡しに行く指示を予約した。",
+    "help_ordered": "%sの手伝いに行く指示を予約した。",
+    "deferred_evening": "18:00までに戻れないため、明日に持ち越す。",
+    "food_warning": "食料の蓄えが少ない。迎えた後は採取を増やすとよい。",
+    "facility_missing": "移住条件がまだ足りない：%s",
+    "facility_ready": "移住条件は揃っている。",
+    "house_paused": "空き家がなくなったため、%sのシナリオはその段階で止まって保持される。新しい空き家ができたら続きから再開する。",
+    "house_rebound": "%sのシナリオが新しい空き家に紐づき直した。続きから進められる。",
+    "field_work_row": "現地作業：%s（半日）",
+    "field_work_done": "現地作業：済み",
+    "items_done": "渡す物：済み"
+  }
 }

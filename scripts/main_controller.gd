@@ -19,6 +19,7 @@ const MerchantRitaScript = preload("res://scripts/actors/merchant_rita.gd")
 const TravelerSystemScript = preload("res://scripts/simulation/traveler_system.gd")
 const TravelerScript = preload("res://scripts/actors/traveler.gd")
 const AreaSystemScript = preload("res://scripts/simulation/area_system.gd")
+const ImmigrantSystemScript = preload("res://scripts/simulation/immigrant_system.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -75,6 +76,9 @@ var _inventory: Dictionary = {
 	"iron_ore": 0,
 	"cloth": 0,
 	# Traveler thanks / letter gifts (appendix L / T.5).
+	"rope": 0,
+	"mushroom": 0,
+	"herb": 0,
 	"medicinal_herb": 0,
 	"flower_seed": 0,
 }
@@ -157,6 +161,14 @@ var _traveler_cell: Vector2i = Vector2i(39, 75)
 # state (seed, nodes, edges, selected field, queued signpost
 # orders) is saved under world["areas"]["graph"].
 var _areas = AreaSystemScript.new()
+# Immigrant candidates beyond Mira (appendix U.3, U.5 step 2):
+# slots and candidate states live in
+# _world_extras["immigrants"]["candidate_system"].
+var _immigrants = ImmigrantSystemScript.new()
+var _immigrant_panel: PanelContainer
+var _immigrant_panel_box: VBoxContainer
+var _immigrant_panel_text: String = ""
+var _immigrant_panel_house: String = ""
 var _area_graph: Dictionary = {}
 var _map_panel: PanelContainer
 var _map_area: Control
@@ -238,6 +250,7 @@ func _load_simulation_config() -> void:
 	_rita.load_config()
 	_travelers.load_config()
 	_areas.load_config()
+	_immigrants.load_config()
 	if _area_graph.is_empty():
 		_area_graph = _areas.normalize_state({})
 	var saved_settings: Dictionary = _saves.load_settings()
@@ -601,6 +614,7 @@ func _build_hud() -> void:
 	_build_rita_panel(canvas)
 	_build_traveler_panel(canvas)
 	_build_map_panel(canvas)
+	_build_immigrant_panel(canvas)
 	_build_hud_toolbar(canvas)
 	_build_goal_card(canvas)
 	_build_help_panel(canvas)
@@ -952,10 +966,13 @@ func _process(delta: float) -> void:
 			check_mira_events()
 			check_rita_events()
 			check_traveler_events()
+			check_immigrant_events()
 		_dispatch_mira_action()
 		if advanced_minutes > 0:
 			advance_area_orders(advanced_minutes)
+			advance_immigrant_orders(advanced_minutes)
 		_dispatch_area_order()
+		_dispatch_immigrant_action()
 		# Construction (Q.2/Q.3): the resident carries and builds
 		# when no harvest order or escape move claims them; sleep
 		# interrupts and progress is kept. Walking to Mira claims
@@ -964,7 +981,8 @@ func _process(delta: float) -> void:
 		if advanced_minutes > 0 and not _needs.sleeping and _life_action.is_empty() \
 				and _harvest_orders.is_empty() \
 				and _pending_placement_recipe_id.is_empty() \
-				and not _mira_walking() and not _area_order_active():
+				and not _mira_walking() and not _area_order_active() \
+				and not _immigrant_action_active():
 			advance_construction(advanced_minutes)
 			_send_settler_to_construction()
 			_advance_auto_craft(advanced_minutes)
@@ -1494,6 +1512,7 @@ func set_accept_immigrants(enabled: bool) -> void:
 	_saves.save_settings(settings)
 	if enabled:
 		check_mira_events()
+		check_immigrant_events()
 
 
 ## Move-in-ready vacant house (S.4): a finished vacant_house with
@@ -2037,6 +2056,781 @@ func _refresh_mira_panel() -> void:
 	_mira_panel_button(_mira.message("close_button", "閉じる"),
 		close_mira_panel)
 	_mira_panel_text = "\n".join(lines)
+
+
+## --- Immigrant candidates: rumors and invites (appendix U.3) ---
+## U.5 step 2: slots on move-in-ready vacant houses, rumors of
+## at most two candidates the next morning, invite / meeting /
+## request hand-over and field work, candidate panel, save state
+## under immigrants["candidate_system"]. Stay and migration are
+## step 3; a finished request waits as stay_wait.
+
+## Candidate-system state, stored in the save's immigrants
+## section beside Mira (U.4). The returned dictionary is the
+## stored one; mutate it in place.
+func _immigrant_state() -> Dictionary:
+	if _immigrants.config.is_empty():
+		_immigrants.load_config()
+	var immigrants: Dictionary = _world_extras.get("immigrants", {})
+	if not immigrants is Dictionary:
+		immigrants = {}
+	var normalized := _immigrants.normalize_state(
+		immigrants.get("candidate_system", {}))
+	immigrants["candidate_system"] = normalized
+	_world_extras["immigrants"] = immigrants
+	return normalized
+
+
+func get_immigrant_state() -> Dictionary:
+	return _immigrant_state().duplicate(true)
+
+
+func immigrant_candidate_state(candidate_id: String) -> String:
+	return str(_immigrant_state().get("candidates", {}).get(
+		candidate_id, {}).get("state", ""))
+
+
+func _immigrant_entry(candidate_id: String) -> Dictionary:
+	var candidates: Dictionary = _immigrant_state()["candidates"]
+	if not candidates.has(candidate_id):
+		candidates[candidate_id] = \
+			_immigrants.default_candidate_state()
+	return candidates[candidate_id]
+
+
+func _immigrant_name(candidate_id: String) -> String:
+	return str(_immigrants.candidate_data(candidate_id).get(
+		"name", candidate_id))
+
+
+## All move-in-ready vacant houses (finished + bed, appendix E),
+## excluding the house Mira already lives in.
+func ready_vacant_house_ids() -> Array[String]:
+	var beds: Array = []
+	for object_data in area_view.get_object_snapshot():
+		if str(object_data.get("kind", "")) == "bed":
+			beds.append(object_data)
+	var mira_house := ""
+	if mira_state_id() == "resident":
+		mira_house = str(_mira_state().get("vacant_house_id", ""))
+	var ids: Array[String] = []
+	for object_data in area_view.get_object_snapshot():
+		if str(object_data.get("kind", "")) != "vacant_house":
+			continue
+		var house_id := str(object_data.get("id", ""))
+		if house_id.is_empty() or house_id == mira_house:
+			continue
+		var anchor_data: Array = object_data.get("anchor", [0, 0])
+		var size_data: Array = object_data.get("footprint", [6, 5])
+		var anchor := Vector2i(int(anchor_data[0]), int(anchor_data[1]))
+		var size := Vector2i(int(size_data[0]), int(size_data[1]))
+		for bed in beds:
+			var bed_anchor: Array = bed.get("anchor", [0, 0])
+			var bed_size: Array = bed.get("footprint", [2, 1])
+			var bx := int(bed_anchor[0])
+			var by := int(bed_anchor[1])
+			if bx + int(bed_size[0]) >= anchor.x - 1 \
+					and bx <= anchor.x + size.x + 1 \
+					and by + int(bed_size[1]) >= anchor.y - 1 \
+					and by <= anchor.y + size.y + 1:
+				ids.append(house_id)
+				break
+	return ids
+
+
+func _known_area_kinds() -> Array[String]:
+	var kinds: Array[String] = []
+	for node in _area_state().get("nodes", []):
+		if str(node.get("state", "")) in ["known", "visited"]:
+			var kind := str(node.get("kind", ""))
+			if not kinds.has(kind):
+				kinds.append(kind)
+	return kinds
+
+
+## One-way minutes to a candidate's meeting area (appendix G.3),
+## from the nearest known area of that kind; base is on site.
+func _immigrant_travel_minutes(candidate_id: String) -> int:
+	var kind := str(_immigrants.candidate_data(candidate_id).get(
+		"meeting_area_kind", "base"))
+	if kind == "base":
+		return 0
+	var best := -1
+	for node in _area_state().get("nodes", []):
+		if str(node.get("kind", "")) != kind:
+			continue
+		if not str(node.get("state", "")) in ["known", "visited"]:
+			continue
+		var distance := int(node.get("distance", 1))
+		if best < 0 or distance < best:
+			best = distance
+	return _areas.travel_minutes(maxi(best, 1))
+
+
+func _facility_present(facility_id: String) -> bool:
+	if facility_id == "stove":
+		return _stove_present()
+	return _present_object_kinds().has(facility_id)
+
+
+func _immigrant_missing_facilities(candidate_id: String) -> Array[String]:
+	var missing: Array[String] = []
+	for facility_id in _immigrants.migration_facilities(candidate_id):
+		if not _facility_present(facility_id):
+			missing.append(_immigrants.facility_label(facility_id))
+	return missing
+
+
+func _immigrant_food_warning() -> bool:
+	var residents := 2 if mira_state_id() == "resident" else 1
+	return _immigrants.food_warning(
+		int(_inventory.get("berries", 0)), residents)
+
+
+## Slot bookkeeping (H.1/H.3): a ready house without a slot gets
+## one; a slot whose house stops being ready is dropped, and an
+## in-progress candidate keeps their stage unbound until a new
+## ready house rebinds them. Paused candidates claim a new slot
+## before any new rumor.
+func _sync_immigrant_slots() -> void:
+	var state := _immigrant_state()
+	var ready := ready_vacant_house_ids()
+	var kept: Array = []
+	for slot in state["slots"]:
+		var house_id := str(slot.get("house_id", ""))
+		if ready.has(house_id):
+			kept.append(slot)
+			continue
+		var candidate_id := str(slot.get("candidate_id", ""))
+		if not candidate_id.is_empty():
+			var entry := _immigrant_entry(candidate_id)
+			if str(entry.get("house_id", "")) == house_id:
+				entry["house_id"] = ""
+				entry["pending_action"] = ""
+				entry["pending_phase"] = ""
+				entry["remaining"] = 0
+				_status_label.text = _immigrants.message(
+					"house_paused", "%sのシナリオは保持される。") \
+					% _immigrant_name(candidate_id)
+				add_notification("info", _status_label.text)
+		for presented_id in slot.get("presented", []):
+			var presented := _immigrant_entry(str(presented_id))
+			if str(presented.get("state", "")) == "rumor":
+				presented["state"] = ""
+				presented["deprioritized"] = true
+	state["slots"] = kept
+	var slotted: Array[String] = []
+	for slot in kept:
+		slotted.append(str(slot.get("house_id", "")))
+	for house_id in ready:
+		if slotted.has(house_id):
+			continue
+		var slot := {"house_id": house_id, "state": "waiting",
+			"presented": [], "candidate_id": "",
+			"ready_day": _clock.total_day_index, "rumor_day": -1}
+		for candidate_id in _immigrants.candidate_ids():
+			var entry := _immigrant_entry(candidate_id)
+			if str(entry.get("state", "")) in ["invited", "request",
+					"stay_wait", "stay", "move_wait"] \
+					and str(entry.get("house_id", "")).is_empty():
+				entry["house_id"] = house_id
+				slot["state"] = "active"
+				slot["candidate_id"] = candidate_id
+				_status_label.text = _immigrants.message(
+					"house_rebound", "%sのシナリオが再開する。") \
+					% _immigrant_name(candidate_id)
+				add_notification("info", _status_label.text)
+				break
+		kept.append(slot)
+
+
+## Present a rumor on one slot now: at most two eligible
+## candidates (H.1). Returns how many were presented.
+func _present_rumor(slot: Dictionary) -> int:
+	var state := _immigrant_state()
+	var eligible := _immigrants.eligible_ids(state, _known_area_kinds())
+	var presented: Array = []
+	for candidate_id in eligible:
+		if presented.size() >= _immigrants.presented_max():
+			break
+		presented.append(candidate_id)
+	if presented.is_empty():
+		return 0
+	for candidate_id in presented:
+		var entry := _immigrant_entry(str(candidate_id))
+		entry["state"] = "rumor"
+		entry["presented_count"] = int(entry.get(
+			"presented_count", 0)) + 1
+		entry["deprioritized"] = false
+	slot["state"] = "rumor"
+	slot["presented"] = presented
+	slot["rumor_day"] = _clock.total_day_index
+	var names: Array[String] = []
+	for candidate_id in presented:
+		names.append(_immigrant_name(str(candidate_id)))
+	_status_label.text = _immigrants.message("rumor_notification",
+		"空き家の噂が届いた：%s") % "と".join(names)
+	add_notification("info", _status_label.text)
+	autosave_now("immigrant_rumor")
+	_refresh_immigrant_panel()
+	return presented.size()
+
+
+## Time-driven candidate events (H.1): slots sync with the ready
+## houses, and a house that became ready yesterday or earlier
+## gets its rumor at 6:00, unless two scenarios already run or
+## the alone path is set. No eligible candidate keeps the slot
+## waiting; the panel explains instead (H.2).
+func check_immigrant_events() -> void:
+	_sync_immigrant_slots()
+	if not _accept_immigrants:
+		return
+	if _clock.minute_of_day < _immigrants.rumor_minute():
+		return
+	var state := _immigrant_state()
+	for slot in state["slots"]:
+		if str(slot.get("state", "")) != "waiting":
+			continue
+		if _clock.total_day_index <= int(slot.get("ready_day", -1)):
+			continue
+		if _immigrants.active_count(state) \
+				>= _immigrants.max_concurrent():
+			continue
+		_present_rumor(slot)
+
+
+func _immigrant_slot(house_id: String) -> Dictionary:
+	for slot in _immigrant_state()["slots"]:
+		if str(slot.get("house_id", "")) == house_id:
+			return slot
+	return {}
+
+
+## Invite one presented candidate (H.1): the other presented
+## candidate is not lost, only deprioritized next time.
+func invite_immigrant(candidate_id: String) -> bool:
+	var state := _immigrant_state()
+	if _immigrants.active_count(state) >= _immigrants.max_concurrent():
+		_status_label.text = _immigrants.message("concurrent_full",
+			"同時に進められる招待は2人まで。")
+		_refresh_immigrant_panel()
+		return false
+	for slot in state["slots"]:
+		if str(slot.get("state", "")) != "rumor" \
+				or not slot.get("presented", []).has(candidate_id):
+			continue
+		for other_id in slot.get("presented", []):
+			if str(other_id) == candidate_id:
+				continue
+			var other := _immigrant_entry(str(other_id))
+			other["state"] = ""
+			other["deprioritized"] = true
+		var entry := _immigrant_entry(candidate_id)
+		entry["state"] = "invited"
+		entry["house_id"] = str(slot.get("house_id", ""))
+		entry["deprioritized"] = false
+		slot["state"] = "active"
+		slot["candidate_id"] = candidate_id
+		slot["presented"] = []
+		_status_label.text = _immigrants.message("invited",
+			"%sを招待した。") % _immigrant_name(candidate_id)
+		add_notification("info", _status_label.text)
+		autosave_now("immigrant_invited")
+		_refresh_immigrant_panel()
+		return true
+	return false
+
+
+## "今は迎えない" (H.1): the rumor closes with no penalty and
+## can be heard again from the house panel.
+func decline_rumor(house_id: String) -> bool:
+	var slot := _immigrant_slot(house_id)
+	if slot.is_empty() or str(slot.get("state", "")) != "rumor":
+		return false
+	for presented_id in slot.get("presented", []):
+		var entry := _immigrant_entry(str(presented_id))
+		entry["state"] = ""
+		entry["deprioritized"] = true
+	slot["presented"] = []
+	slot["state"] = "closed"
+	_refresh_immigrant_panel()
+	return true
+
+
+## "噂を聞く" (H.1): re-present from a closed or waiting slot.
+func hear_rumor(house_id: String) -> bool:
+	_sync_immigrant_slots()
+	var slot := _immigrant_slot(house_id)
+	if slot.is_empty() \
+			or not str(slot.get("state", "")) in ["closed", "waiting"]:
+		return false
+	if not _accept_immigrants:
+		return false
+	if _immigrants.active_count(_immigrant_state()) \
+			>= _immigrants.max_concurrent():
+		_status_label.text = _immigrants.message("concurrent_full",
+			"同時に進められる招待は2人まで。")
+		_refresh_immigrant_panel()
+		return false
+	slot["state"] = "waiting"
+	return _present_rumor(slot) > 0
+
+
+## Queue a candidate action as an ordinary order (H.3/H.4):
+## visit (meeting), deliver (hand over items; nothing is
+## consumed until arrival) or help (half-day field work).
+func order_immigrant_action(candidate_id: String,
+		action: String) -> bool:
+	var entry := _immigrant_entry(candidate_id)
+	if not str(entry.get("pending_action", "")).is_empty():
+		return false
+	var state_id := str(entry.get("state", ""))
+	if action == "visit" and state_id != "invited":
+		return false
+	if action in ["deliver", "help"] and state_id != "request":
+		return false
+	if action == "deliver":
+		if bool(entry.get("items_done", false)) \
+				or _immigrants.request_items(candidate_id).is_empty():
+			return false
+		if not _immigrants.request_items_fulfilled(candidate_id,
+				_inventory, get_reserve_settings()):
+			_status_label.text = _immigrants.message(
+				"request_short", "材料がまだ足りない。")
+			_refresh_immigrant_panel()
+			return false
+	if action == "help" and (bool(entry.get("field_work_done", false))
+			or not _immigrants.has_field_work(candidate_id)):
+		return false
+	entry["pending_action"] = action
+	entry["pending_phase"] = "waiting"
+	entry["remaining"] = 0
+	var key: String = {"visit": "visit_ordered",
+		"deliver": "deliver_ordered",
+		"help": "help_ordered"}.get(action, "visit_ordered")
+	_status_label.text = _immigrants.message(key,
+		"%sへの指示を予約した。") % _immigrant_name(candidate_id)
+	_refresh_immigrant_panel()
+	_dispatch_immigrant_action()
+	return true
+
+
+func cancel_immigrant_order(candidate_id: String) -> bool:
+	var entry := _immigrant_entry(candidate_id)
+	if str(entry.get("pending_action", "")).is_empty():
+		return false
+	entry["pending_action"] = ""
+	entry["pending_phase"] = ""
+	entry["remaining"] = 0
+	settler.stop_moving()
+	_status_label.text = _immigrants.message("order_cancelled",
+		"候補者への指示を取り消した。")
+	_refresh_immigrant_panel()
+	if not _harvest_orders.is_empty():
+		_dispatch_current_harvest_order()
+	return true
+
+
+## The panel's per-material gather button (H.4, same wording as
+## the shortage notice). Only queues when pressed.
+func order_immigrant_material(candidate_id: String,
+		item_id: String) -> int:
+	for row in _immigrants.request_rows(candidate_id, _inventory,
+			get_reserve_settings()):
+		if str(row["item_id"]) != item_id:
+			continue
+		var order_id := order_shortage_material(
+			item_id, int(row["deficit"]))
+		_refresh_immigrant_panel()
+		return order_id
+	return -1
+
+
+func _immigrant_action_minutes(candidate_id: String,
+		action: String) -> int:
+	var minutes := _immigrant_travel_minutes(candidate_id) * 2
+	if action == "visit":
+		minutes += _immigrants.meeting_minutes()
+	elif action == "deliver":
+		minutes += _immigrants.deliver_minutes()
+	elif action == "help":
+		minutes += _immigrants.field_work_minutes()
+	return minutes
+
+
+func _immigrant_pending_id() -> String:
+	for candidate_id in _immigrants.candidate_ids():
+		var entry := _immigrant_entry(candidate_id)
+		if not str(entry.get("pending_action", "")).is_empty():
+			return candidate_id
+	return ""
+
+
+func _immigrant_action_active() -> bool:
+	var candidate_id := _immigrant_pending_id()
+	if candidate_id.is_empty():
+		return false
+	return str(_immigrant_entry(candidate_id).get(
+		"pending_phase", "")) in ["walking", "working"]
+
+
+## Start a queued candidate action when the resident is free:
+## behind harvest orders, Mira and signpost orders, and only
+## when the round trip still returns by 18:00 (H.4/G.3);
+## otherwise it stays queued for tomorrow with the reason shown.
+func _dispatch_immigrant_action() -> bool:
+	var candidate_id := _immigrant_pending_id()
+	if candidate_id.is_empty():
+		return false
+	var entry := _immigrant_entry(candidate_id)
+	if str(entry.get("pending_phase", "")) != "waiting":
+		return true
+	if _needs.sleeping or not _life_action.is_empty() \
+			or not _harvest_orders.is_empty() or _mira_walking() \
+			or _area_order_active() \
+			or not _pending_placement_recipe_id.is_empty():
+		return false
+	var action := str(entry.get("pending_action", ""))
+	if _clock.minute_of_day + _immigrant_action_minutes(
+			candidate_id, action) > _areas.return_by_minute():
+		_status_label.text = _immigrants.message("deferred_evening",
+			"18:00までに戻れないため、明日に持ち越す。")
+		return false
+	_leisure_action = {}
+	_auto_craft_job = {}
+	entry["pending_phase"] = "walking"
+	var cell := _signpost_cell()
+	if cell.x < 0 or cell == _settler_cell():
+		_begin_immigrant_work(candidate_id)
+		return true
+	var path: Array[Vector2i] = area_view.find_path(
+		_settler_cell(), cell)
+	if path.is_empty():
+		_begin_immigrant_work(candidate_id)
+		return true
+	settler.follow_path(path, area_view.tile_size)
+	_refresh_immigrant_panel()
+	return true
+
+
+func _begin_immigrant_work(candidate_id: String) -> void:
+	var entry := _immigrant_entry(candidate_id)
+	entry["pending_phase"] = "working"
+	entry["remaining"] = _immigrant_action_minutes(candidate_id,
+		str(entry.get("pending_action", "")))
+	_refresh_immigrant_panel()
+
+
+## Advance the working candidate-action timer by game minutes.
+## Completion moves the scenario forward, notifies and
+## autosaves (U.4).
+func advance_immigrant_orders(minutes: int) -> bool:
+	if minutes <= 0:
+		return false
+	var candidate_id := _immigrant_pending_id()
+	if candidate_id.is_empty():
+		return false
+	var entry := _immigrant_entry(candidate_id)
+	if str(entry.get("pending_phase", "")) != "working":
+		return false
+	entry["remaining"] = int(entry.get("remaining", 0)) - minutes
+	if int(entry["remaining"]) > 0:
+		return false
+	_complete_immigrant_action(candidate_id)
+	return true
+
+
+func _complete_immigrant_action(candidate_id: String) -> void:
+	var entry := _immigrant_entry(candidate_id)
+	var action := str(entry.get("pending_action", ""))
+	entry["pending_action"] = ""
+	entry["pending_phase"] = ""
+	entry["remaining"] = 0
+	var name := _immigrant_name(candidate_id)
+	if action == "visit" \
+			and str(entry.get("state", "")) == "invited":
+		entry["state"] = "request"
+		settler.show_bubble(str(_immigrants.candidate_data(
+			candidate_id).get("request_text", "")))
+		_status_label.text = _immigrants.message("meeting_done",
+			"%sと出会った。") % name
+		add_notification("info", _status_label.text)
+		autosave_now("immigrant_meeting")
+	elif action == "deliver" \
+			and str(entry.get("state", "")) == "request":
+		if _immigrants.request_items_fulfilled(candidate_id,
+				_inventory, get_reserve_settings()):
+			for item_id in _immigrants.request_items(candidate_id):
+				_inventory[str(item_id)] = int(_inventory.get(
+					str(item_id), 0)) - int(_immigrants
+					.request_items(candidate_id)[item_id])
+			entry["items_done"] = true
+			_status_label.text = _immigrants.message(
+				"deliver_done", "%sに材料を渡した。") % name
+			add_notification("info", _status_label.text)
+			_refresh_inventory()
+		else:
+			_status_label.text = _immigrants.message(
+				"deliver_short", "材料が足りなくなっていた。")
+			settler.show_bubble(_status_label.text)
+	elif action == "help" \
+			and str(entry.get("state", "")) == "request":
+		entry["field_work_done"] = true
+		for item_id in _immigrants.reward_items(candidate_id):
+			_inventory[str(item_id)] = int(_inventory.get(
+				str(item_id), 0)) + int(_immigrants
+				.reward_items(candidate_id)[item_id])
+		_status_label.text = _immigrants.message("help_done",
+			"%sの手伝いが終わった。") % name
+		add_notification("info", _status_label.text)
+		_refresh_inventory()
+	if str(entry.get("state", "")) == "request" \
+			and _immigrants.request_complete(candidate_id, entry):
+		entry["state"] = "stay_wait"
+		entry["request_done_day"] = _clock.total_day_index
+		_status_label.text = _immigrants.message("request_done",
+			"%sのお願いがかなった。") % name
+		add_notification("info", _status_label.text)
+		autosave_now("immigrant_request_done")
+	_refresh_immigrant_panel()
+	if not _harvest_orders.is_empty():
+		_dispatch_current_harvest_order()
+
+
+# --- Candidate / rumor panel (H.6) ---
+
+func _build_immigrant_panel(canvas: CanvasLayer) -> void:
+	_immigrant_panel = PanelContainer.new()
+	_immigrant_panel.name = "ImmigrantPanel"
+	_immigrant_panel.position = Vector2(420, 300)
+	_immigrant_panel.custom_minimum_size = Vector2(440, 0)
+	_immigrant_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_immigrant_panel.add_theme_stylebox_override("panel", _panel_style())
+	_immigrant_panel.visible = false
+	canvas.add_child(_immigrant_panel)
+	_immigrant_panel_box = VBoxContainer.new()
+	_immigrant_panel_box.add_theme_constant_override("separation", 6)
+	_immigrant_panel.add_child(_immigrant_panel_box)
+
+
+## Open the panel for one vacant house's slot (H.6). With no
+## house given, the first slot is shown.
+func open_immigrant_panel(house_id: String = "") -> void:
+	_sync_immigrant_slots()
+	var slots: Array = _immigrant_state()["slots"]
+	if slots.is_empty():
+		return
+	_immigrant_panel_house = house_id
+	if _immigrant_slot(house_id).is_empty():
+		_immigrant_panel_house = str(slots[0].get("house_id", ""))
+	_refresh_immigrant_panel()
+	if is_instance_valid(_immigrant_panel):
+		_immigrant_panel.visible = true
+
+
+func close_immigrant_panel() -> void:
+	if is_instance_valid(_immigrant_panel):
+		_immigrant_panel.visible = false
+
+
+func is_immigrant_panel_visible() -> bool:
+	return is_instance_valid(_immigrant_panel) \
+		and _immigrant_panel.visible
+
+
+func immigrant_panel_text() -> String:
+	return _immigrant_panel_text
+
+
+func _immigrant_panel_label(text: String, size: int = 13,
+		color: Color = Color("ece1c8")) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_style_label(label, size, color)
+	_immigrant_panel_box.add_child(label)
+	return label
+
+
+func _immigrant_panel_button(text: String, action: Callable,
+		disabled: bool = false) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.disabled = disabled
+	_style_button(button)
+	button.pressed.connect(action)
+	_immigrant_panel_box.add_child(button)
+	return button
+
+
+## One candidate card: name / job / specialty / meeting place /
+## request and migration conditions with what is missing, so
+## the choice is by person, not by numbers (H.6).
+func _immigrant_card_lines(candidate_id: String) -> Array[String]:
+	var data := _immigrants.candidate_data(candidate_id)
+	var lines: Array[String] = []
+	lines.append("%s（%s）得意分野：%s" % [
+		str(data.get("name", candidate_id)),
+		str(data.get("job", "")), str(data.get("specialty", ""))])
+	lines.append("出会いの場所：%s" % str(data.get("meeting_place", "")))
+	lines.append(str(data.get("meeting_text", "")))
+	var request_parts: Array[String] = []
+	for row in _immigrants.request_rows(candidate_id, _inventory,
+			get_reserve_settings()):
+		request_parts.append("%s×%d" % [str(row["name"]),
+			int(row["required"])])
+	if _immigrants.has_field_work(candidate_id):
+		request_parts.append(str(data.get("request", {}).get(
+			"field_work_note", "現地作業（半日）")))
+	if not request_parts.is_empty():
+		lines.append("お願い：" + "、".join(request_parts))
+	var missing := _immigrant_missing_facilities(candidate_id)
+	if missing.is_empty():
+		lines.append(_immigrants.message("facility_ready",
+			"移住条件は揃っている。"))
+	else:
+		lines.append(_immigrants.message("facility_missing",
+			"移住条件がまだ足りない：%s") % "、".join(missing))
+	return lines
+
+
+func _refresh_immigrant_panel() -> void:
+	if not is_instance_valid(_immigrant_panel_box):
+		return
+	for child in _immigrant_panel_box.get_children():
+		_immigrant_panel_box.remove_child(child)
+		child.queue_free()
+	var slot := _immigrant_slot(_immigrant_panel_house)
+	var lines: Array[String] = []
+	if slot.is_empty():
+		_immigrant_panel_text = ""
+		return
+	var slot_state := str(slot.get("state", "waiting"))
+	var title := _immigrants.message("rumor_panel_title",
+		"移民候補の噂") if slot_state == "rumor" \
+		else _immigrants.message("candidate_panel_title", "移民候補")
+	lines.append(title)
+	_immigrant_panel_label(title, 16, Color("f5d9a0"))
+	if _immigrant_food_warning():
+		var food_line := _immigrants.message("food_warning",
+			"食料の蓄えが少ない。")
+		lines.append(food_line)
+		_immigrant_panel_label(food_line, 13, Color("f0c8a0"))
+	if slot_state == "waiting":
+		var waiting := _immigrants.message("slot_waiting",
+			"噂はまだ届いていない。")
+		if _immigrants.eligible_ids(_immigrant_state(),
+				_known_area_kinds()).is_empty() \
+				and _clock.total_day_index \
+				> int(slot.get("ready_day", -1)):
+			waiting = _immigrants.message("no_candidates",
+				"近くの噂は聞き尽くした。")
+			if _immigrants.has_unknown_candidate(
+					_immigrant_state(), _known_area_kinds()):
+				waiting += _immigrants.message(
+					"unknown_somewhere",
+					"まだ見ぬ土地に、暮らしを探す人がいるらしい。")
+		lines.append(waiting)
+		_immigrant_panel_label(waiting)
+	elif slot_state == "closed":
+		var closed := _immigrants.message("slot_closed",
+			"今は迎えないことにしている。")
+		lines.append(closed)
+		_immigrant_panel_label(closed)
+		_immigrant_panel_button(_immigrants.message(
+			"hear_rumor_button", "噂を聞く"),
+			hear_rumor.bind(_immigrant_panel_house))
+	elif slot_state == "rumor":
+		for candidate_id in slot.get("presented", []):
+			for line in _immigrant_card_lines(str(candidate_id)):
+				lines.append(line)
+				_immigrant_panel_label(line)
+			_immigrant_panel_button(_immigrants.message(
+				"invite_button", "%sを招待する")
+				% _immigrant_name(str(candidate_id)),
+				invite_immigrant.bind(str(candidate_id)))
+		_immigrant_panel_button(_immigrants.message(
+			"decline_button", "今は迎えない"),
+			decline_rumor.bind(_immigrant_panel_house))
+	elif slot_state == "active":
+		var candidate_id := str(slot.get("candidate_id", ""))
+		var entry := _immigrant_entry(candidate_id)
+		var state_id := str(entry.get("state", ""))
+		for line in _immigrant_card_lines(candidate_id):
+			lines.append(line)
+			_immigrant_panel_label(line)
+		var state_line := "現在の状態：%s" % _immigrants.state_label(
+			state_id)
+		var next_line := "次の操作：%s" % _immigrants.next_operation(
+			state_id)
+		lines.append(state_line)
+		lines.append(next_line)
+		_immigrant_panel_label(state_line)
+		_immigrant_panel_label(next_line)
+		if state_id == "request":
+			if bool(entry.get("items_done", false)):
+				var done_line := _immigrants.message("items_done",
+					"渡す物：済み")
+				lines.append(done_line)
+				_immigrant_panel_label(done_line, 13,
+					Color("b8d9a0"))
+			else:
+				for row in _immigrants.request_rows(candidate_id,
+						_inventory, get_reserve_settings()):
+					var row_text := "%s %d/%d" % [str(row["name"]),
+						mini(int(row["current"]),
+							int(row["required"])),
+						int(row["required"])]
+					lines.append(row_text)
+					_immigrant_panel_label(row_text, 13,
+						Color("b8d9a0") if int(row["deficit"]) <= 0
+						else Color("f0c8a0"))
+					if int(row["deficit"]) > 0:
+						_immigrant_panel_button(_immigrants.message(
+							"gather_button", "%sの採取指示を出す")
+							% str(row["name"]),
+							order_immigrant_material.bind(
+								candidate_id, str(row["item_id"])))
+			if _immigrants.has_field_work(candidate_id):
+				var work_line := _immigrants.message(
+					"field_work_done", "現地作業：済み") \
+					if bool(entry.get("field_work_done", false)) \
+					else _immigrants.message("field_work_row",
+						"現地作業：%s（半日）") % str(_immigrants
+						.candidate_data(candidate_id).get(
+						"request", {}).get("field_work_note",
+						"手伝う"))
+				lines.append(work_line)
+				_immigrant_panel_label(work_line)
+		var pending := str(entry.get("pending_action", ""))
+		if not pending.is_empty():
+			_immigrant_panel_button(_immigrants.message(
+				"cancel_order_button", "指示を取り消す"),
+				cancel_immigrant_order.bind(candidate_id))
+		elif state_id == "invited":
+			_immigrant_panel_button(_immigrants.message(
+				"visit_button", "会いに行く"),
+				order_immigrant_action.bind(candidate_id, "visit"))
+		elif state_id == "request":
+			if not bool(entry.get("items_done", false)) \
+					and not _immigrants.request_items(
+						candidate_id).is_empty():
+				_immigrant_panel_button(_immigrants.message(
+					"deliver_button", "渡す"),
+					order_immigrant_action.bind(
+						candidate_id, "deliver"),
+					not _immigrants.request_items_fulfilled(
+						candidate_id, _inventory,
+						get_reserve_settings()))
+			if _immigrants.has_field_work(candidate_id) \
+					and not bool(entry.get("field_work_done", false)):
+				_immigrant_panel_button(_immigrants.message(
+					"help_button", "手伝いに行く"),
+					order_immigrant_action.bind(
+						candidate_id, "help"))
+	_immigrant_panel_button(_immigrants.message("close_button",
+		"閉じる"), close_immigrant_panel)
+	_immigrant_panel_text = "\n".join(lines)
 
 
 ## --- Merchant Rita: visits and trade (appendix K / T.1-T.2) ---
@@ -3407,6 +4201,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		_refresh_ghost_list()
 		return
 	var clicked_object: Dictionary = area_view.get_object_at(local_click)
+	if not clicked_object.is_empty() \
+			and str(clicked_object.get("kind", "")) == "vacant_house":
+		_selected_object_id = str(clicked_object.get("id", ""))
+		_selected_ghost_id = ""
+		_demolish_confirm_id = ""
+		_refresh_ghost_list()
+		open_immigrant_panel(_selected_object_id)
+		return
 	if not clicked_object.is_empty():
 		_selected_object_id = str(clicked_object.get("id", ""))
 		_selected_ghost_id = ""
@@ -3430,6 +4232,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if not _harvest_orders.is_empty():
 		_status_label.text = "採取指示を実行中。取り消すか順番を変えてから移動先を指定する。"
+		return
+	if not _immigrant_pending_id().is_empty():
+		_status_label.text = _immigrants.message("order_cancelled",
+			"候補者への指示を実行中。候補者パネルから取り消せる。")
 		return
 	if not str(_mira_state().get("pending_action", "")).is_empty():
 		_status_label.text = _mira.message("click_busy",
@@ -4394,6 +5200,11 @@ func _on_settler_arrived() -> void:
 	if _mira_walking():
 		_complete_mira_action()
 		return
+	var immigrant_id := _immigrant_pending_id()
+	if not immigrant_id.is_empty() and str(_immigrant_entry(
+			immigrant_id).get("pending_phase", "")) == "walking":
+		_begin_immigrant_work(immigrant_id)
+		return
 	if not _pending_placement_recipe_id.is_empty():
 		_complete_pending_placement()
 		return
@@ -4432,12 +5243,21 @@ func _refresh_inventory() -> void:
 				str(entry.get("name", trade_id)), held])
 	if not trade_parts.is_empty():
 		_inventory_label.text += "\n　　　" + "　".join(trade_parts)
+	var request_parts: Array[String] = []
+	for request_id in ["rope", "mushroom", "herb"]:
+		var held_count := int(_inventory.get(request_id, 0))
+		if held_count >= 1:
+			request_parts.append("%s %d" % [
+				_immigrants.item_name(request_id), held_count])
+	if not request_parts.is_empty():
+		_inventory_label.text += "\n　　　" + "　".join(request_parts)
 	if bool(_mira_state().get("axe_sharpened", false)):
 		_inventory_label.text += "\n" + str(_mira.stay.get(
 			"axe_name_sharpened", "ガルドの斧（研いだ）")) \
 			+ "　伐採速度×%.1f" % _mira.axe_speed_multiplier(_mira_state())
 	_refresh_goal_card(false)
 	_refresh_mira_panel()
+	_refresh_immigrant_panel()
 
 
 

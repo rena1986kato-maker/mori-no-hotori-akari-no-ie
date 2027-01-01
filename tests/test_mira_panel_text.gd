@@ -60,12 +60,14 @@ func _run() -> void:
 	# Migration lines for both ready and missing cases.
 	var ready: Array[String] = MiraPanelTextScript.migration_lines(
 		_message, true, true)
-	_check(ready == ["空き家：あり", "かまど：あり"] as Array[String],
+	var ready_expected: Array[String] = ["空き家：あり", "かまど：あり"]
+	_check(ready == ready_expected,
 		"Mira migration ready lines unchanged")
 	var missing: Array[String] = \
 		MiraPanelTextScript.migration_lines(_message, false, false)
-	_check(missing == ["空き家：まだない", "かまど：まだない"]
-		as Array[String],
+	var missing_expected: Array[String] = \
+		["空き家：まだない", "かまど：まだない"]
+	_check(missing == missing_expected,
 		"Mira migration missing lines unchanged")
 	_check(MiraPanelTextScript.food_warning_line(_message)
 		== "食料の注意",

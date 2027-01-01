@@ -43,6 +43,8 @@ const OrderListTextScript = preload(
 	"res://scripts/ui/order_list_text.gd")
 const GhostListTextScript = preload(
 	"res://scripts/ui/ghost_list_text.gd")
+const StatusTextScript = preload(
+	"res://scripts/ui/status_text.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -4804,31 +4806,22 @@ func _refresh_traveler_panel() -> void:
 
 
 func _update_clock_display() -> void:
-	var weather_text := _seasons.message("weather_today", "天気：%s") \
-		% _seasons.weather_name(today_weather())
-	if _clock.minute_of_day >= _seasons.forecast_minute():
-		weather_text += "　" + _seasons.message(
-			"weather_forecast", "明日の天気：%s") \
-			% _seasons.weather_name(tomorrow_weather())
-	_clock_label.text = "%s　%s　%s\n%s　｜　表示: %s" % [
-		weather_text,
-		_clock.date_text(),
-		_clock.time_text(),
-		"停止中" if _clock.paused else ("早送り ×3" if is_equal_approx(_clock.speed_multiplier, _fast_forward_multiplier) else "通常速度"),
-		"拠点" if _main_focus == "base" else _field_display_name()
-	]
+	var weather_text := StatusTextScript.weather_text(
+		_seasons.message, _seasons.weather_name(today_weather()),
+		_clock.minute_of_day >= _seasons.forecast_minute(),
+		_seasons.weather_name(tomorrow_weather()))
+	_clock_label.text = StatusTextScript.clock_text(
+		weather_text, _clock.date_text(), _clock.time_text(),
+		_clock.paused,
+		is_equal_approx(_clock.speed_multiplier,
+			_fast_forward_multiplier),
+		_main_focus == "base", _field_display_name())
 
 func _update_needs_display() -> void:
-	var life_text: String = str({"sleep": "寝床へ移動中", "eat": "食事へ移動中", "warm": "暖を取りに移動中"}.get(
-		str(_life_action.get("kind", "")), ""))
-	var action_text: String = "睡眠中" if _needs.sleeping else (
-		life_text if not _life_action.is_empty() and str(_life_action.get("phase", "")) == "moving"
-		else ("暖まっている" if str(_life_action.get("kind", "")) == "warm"
-		else (str(_leisure_action.get("label", "休憩中")) if not _leisure_action.is_empty()
-		else ("移動・作業中" if settler.is_moving else "休憩中"))))
-	_needs_label.text = "満腹 %d　体力 %d　体温 %d\nいま: %s" % [
-		roundi(_needs.fullness), roundi(_needs.energy), roundi(_needs.body_temperature), action_text
-	]
+	_needs_label.text = StatusTextScript.needs_text(
+		_needs.fullness, _needs.energy, _needs.body_temperature,
+		_needs.sleeping, _life_action, _leisure_action,
+		settler.is_moving)
 
 # 時刻（分）→ 色調。朝の金色、昼の白、夕方の橙、夜の青へなめらかに移り、
 # 季節と天候の倍率を掛ける（付録W.5の1、数値は data/visuals.json が正本）。
@@ -4874,7 +4867,8 @@ func get_mini_view_role() -> String:
 func _update_mini_title() -> void:
 	if _mini_title_label == null:
 		return
-	_mini_title_label.text = "小窓: %s（クリックで入れ替え）" % ("拠点" if _mini_focus == "base" else _field_display_name())
+	_mini_title_label.text = StatusTextScript.mini_title_text(
+		_mini_focus == "base", _field_display_name())
 
 func _on_mini_window_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:

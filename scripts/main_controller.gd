@@ -41,6 +41,8 @@ const MapPanelTextScript = preload(
 	"res://scripts/ui/map_panel_text.gd")
 const OrderListTextScript = preload(
 	"res://scripts/ui/order_list_text.gd")
+const GhostListTextScript = preload(
+	"res://scripts/ui/ghost_list_text.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -5423,17 +5425,9 @@ func prioritize_ghost(ghost_id: String) -> bool:
 
 ## One-line state for the ghost list (Q.6 step 2).
 func _ghost_state_text(ghost: Dictionary) -> String:
-	var prefix := "★" if bool(ghost.get("priority", false)) else "　"
-	var state := ""
-	if ConstructionSystemScript.is_fully_delivered(ghost):
-		var percent := int(100.0 * float(int(ghost.get("progress_minutes", 0)))
-			/ float(maxi(int(ghost.get("build_minutes", 30)), 1)))
-		state = "工事中 %d%%" % mini(percent, 100)
-	elif not _ghost_missing_materials(ghost).is_empty():
-		state = "材料待ち"
-	else:
-		state = "運搬中"
-	return "%s%s（%s）" % [prefix, ghost.get("name", "建物"), state]
+	return GhostListTextScript.ghost_state_text(ghost,
+		ConstructionSystemScript.is_fully_delivered(ghost),
+		not _ghost_missing_materials(ghost).is_empty())
 
 
 ## Ghost list rows in work order, for tests and the HUD (Q.6).
@@ -5454,7 +5448,7 @@ func _refresh_ghost_list() -> void:
 		child.queue_free()
 	if _ghosts.is_empty() and _selected_object_id.is_empty():
 		var empty_label := Label.new()
-		empty_label.text = _construction.message("ghost_list_empty", "工事中の設計図はない。")
+		empty_label.text = GhostListTextScript.empty_text(_construction.message)
 		_style_label(empty_label, 13, Color("b8a888"))
 		_ghost_list_box.add_child(empty_label)
 	for ghost in ConstructionSystemScript.ordered_ghosts(_ghosts):
@@ -5466,13 +5460,13 @@ func _refresh_ghost_list() -> void:
 		_style_label(label, 13)
 		row.add_child(label)
 		var priority_button := Button.new()
-		priority_button.text = "先に作る"
+		priority_button.text = GhostListTextScript.priority_button_text()
 		priority_button.disabled = bool(ghost.get("priority", false))
 		priority_button.pressed.connect(prioritize_ghost.bind(str(ghost.get("id", ""))))
 		_style_button(priority_button)
 		row.add_child(priority_button)
 		var cancel_button := Button.new()
-		cancel_button.text = "取消"
+		cancel_button.text = GhostListTextScript.cancel_button_text()
 		cancel_button.pressed.connect(cancel_ghost.bind(str(ghost.get("id", ""))))
 		_style_button(cancel_button)
 		row.add_child(cancel_button)
@@ -5485,18 +5479,19 @@ func _refresh_ghost_list() -> void:
 		var object_row := HBoxContainer.new()
 		object_row.name = "ObjectRow_%s" % _selected_object_id
 		var object_label := Label.new()
-		object_label.text = str(object_data.get("name", "家具"))
+		object_label.text = GhostListTextScript.selected_object_text(object_data)
 		object_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_style_label(object_label, 13)
 		object_row.add_child(object_label)
 		if _construction.is_movable(str(object_data.get("kind", ""))):
 			var move_button := Button.new()
-			move_button.text = "移動"
+			move_button.text = GhostListTextScript.move_button_text()
 			move_button.pressed.connect(begin_move_object.bind(_selected_object_id))
 			_style_button(move_button)
 			object_row.add_child(move_button)
 		var demolish_button := Button.new()
-		demolish_button.text = "撤去する" if _demolish_confirm_id == _selected_object_id else "撤去"
+		demolish_button.text = GhostListTextScript.demolish_button_text(
+			_demolish_confirm_id == _selected_object_id)
 		demolish_button.pressed.connect(request_demolish_object.bind(_selected_object_id))
 		_style_button(demolish_button)
 		object_row.add_child(demolish_button)

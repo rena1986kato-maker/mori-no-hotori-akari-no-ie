@@ -30,6 +30,7 @@ const ShortageTextScript = preload("res://scripts/ui/shortage_text.gd")
 const PanelWidgetsScript = preload("res://scripts/ui/panel_widgets.gd")
 const InventoryTextScript = preload("res://scripts/ui/inventory_text.gd")
 const DefensePanelTextScript = preload("res://scripts/ui/defense_panel_text.gd")
+const MiraPanelTextScript = preload("res://scripts/ui/mira_panel_text.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -2754,24 +2755,16 @@ func _refresh_mira_panel() -> void:
 	var state := _mira_state()
 	var state_id := str(state.get("state", "not_appeared"))
 	var pending := str(state.get("pending_action", ""))
-	var lines: Array[String] = []
-	lines.append("%s：%s" % [_mira.message("panel_title", "移民候補"),
-		str(_mira.candidate.get("name", "ミラ"))])
-	lines.append("職業：%s" % str(_mira.candidate.get("job", "職人")))
-	lines.append("得意分野：%s" % str(
-		_mira.candidate.get("specialty", "")))
-	lines.append("現在の状態：%s（%s）" % [_mira.state_label(state_id),
-		str(_mira.appearance.get("place_name", "獣道の入口"))])
-	lines.append("次の操作：%s" % _mira.next_operation(state_id))
+	var lines: Array[String] = MiraPanelTextScript.header_lines(
+		_mira.message, _mira.candidate, _mira.appearance,
+		_mira.state_label(state_id), _mira.next_operation(state_id))
 	_mira_panel_label(lines[0], 16, Color("f5d9a0"))
 	for line in lines.slice(1):
 		_mira_panel_label(line, 13)
 	if state_id in ["request", "awaiting_one_day_stay"]:
 		for row in _mira.request_rows(_inventory,
 				get_reserve_settings()):
-			var row_text := "%s %d/%d" % [str(row["name"]),
-				mini(int(row["current"]), int(row["required"])),
-				int(row["required"])]
+			var row_text := MiraPanelTextScript.request_row_text(row)
 			lines.append(row_text)
 			_mira_panel_label(row_text, 13,
 				Color("b8d9a0") if int(row["deficit"]) <= 0
@@ -2790,17 +2783,15 @@ func _refresh_mira_panel() -> void:
 					already)
 	if state_id in ["one_day_stay", "awaiting_migration", "resident"]:
 		var check := mira_migration_check()
-		var house_line := _mira.message("house_ready", "空き家：あり") \
-			if not ready_vacant_house_id().is_empty() \
-			else _mira.message("house_missing", "空き家：まだない")
-		var stove_line := _mira.message("stove_ready", "かまど：あり") \
-			if _stove_present() \
-			else _mira.message("stove_missing", "かまど：まだない")
-		for line in [house_line, stove_line]:
+		for line in MiraPanelTextScript.migration_lines(
+				_mira.message,
+				not ready_vacant_house_id().is_empty(),
+				_stove_present()):
 			lines.append(line)
 			_mira_panel_label(line, 13)
 		if bool(check.get("food_warning", false)) and state_id != "resident":
-			var food_line := _mira.message("food_warning", "食料の注意")
+			var food_line := MiraPanelTextScript.food_warning_line(
+				_mira.message)
 			lines.append(food_line)
 			_mira_panel_label(food_line, 13, Color("f0c8a0"))
 	if not pending.is_empty():

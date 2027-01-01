@@ -26,6 +26,7 @@ const RaidSystemScript = preload("res://scripts/simulation/raid_system.gd")
 const ExplorationSystemScript = preload("res://scripts/simulation/exploration_system.gd")
 const VisualSystemScript = preload("res://scripts/world/visual_system.gd")
 const HudStyleScript = preload("res://scripts/ui/hud_style.gd")
+const ShortageTextScript = preload("res://scripts/ui/shortage_text.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -5130,33 +5131,22 @@ func _on_recipe_pressed(recipe_id: String) -> void:
 	_update_placement_preview(area_view.get_global_mouse_position())
 
 func _missing_text(recipe_id: String) -> String:
-	var missing: Dictionary = _crafting.missing_materials(recipe_id, _inventory)
-	var item_names := {
-		"wood": "木材", "branch": "枝", "stone": "石", "grass": "草",
-		"clay": "粘土", "plank": "板材", "berries": "木の実", "old_nail": "古い釘"
-	}
-	var parts: PackedStringArray = []
-	for item_id in missing:
-		parts.append("%s %d" % [item_names.get(str(item_id), str(item_id)), int(missing[item_id])])
-	return "材料が足りない: " + "、".join(parts)
+	return ShortageTextScript.missing_text(
+		_crafting.missing_materials(recipe_id, _inventory))
 
 
 ## Shortage notice with a "採取指示を出す" button per missing material
 ## (appendix P.3). Planks are gathered as wood (plank = wood x1).
 func _notify_recipe_shortage(recipe_id: String) -> void:
 	_status_label.text = _missing_text(recipe_id)
-	var item_names := {
-		"wood": "木材", "branch": "枝", "stone": "石", "grass": "草",
-		"clay": "粘土", "plank": "板材", "berries": "木の実", "old_nail": "古い釘"
-	}
 	var actions: Array = []
 	for item_id in _crafting.missing_materials(recipe_id, _inventory):
-		var harvest_item := "wood" if str(item_id) == "plank" else str(item_id)
+		var harvest_item := ShortageTextScript.harvest_item_for(str(item_id))
 		if area_view.get_available_resource_ids(harvest_item).is_empty():
 			continue
 		actions.append({
 			"item_id": harvest_item,
-			"name": item_names.get(harvest_item, harvest_item),
+			"name": ShortageTextScript.item_name(harvest_item),
 			"deficit": int(_crafting.missing_materials(recipe_id, _inventory)[item_id]),
 		})
 	add_notification("shortage", _status_label.text, actions)
@@ -5534,20 +5524,15 @@ func _ghost_missing_materials(ghost: Dictionary) -> Dictionary:
 
 
 func _notify_ghost_shortage(ghost: Dictionary, missing: Dictionary) -> void:
-	var item_names := {
-		"wood": "木材", "branch": "枝", "stone": "石", "grass": "草",
-		"clay": "粘土", "plank": "板材", "berries": "木の実", "old_nail": "古い釘"
-	}
-	var parts: PackedStringArray = []
+	var parts: PackedStringArray = ShortageTextScript.missing_parts(missing)
 	var actions: Array = []
 	for item_id in missing:
-		parts.append("%s %d" % [item_names.get(str(item_id), str(item_id)), int(missing[item_id])])
-		var harvest_item := "wood" if str(item_id) == "plank" else str(item_id)
+		var harvest_item := ShortageTextScript.harvest_item_for(str(item_id))
 		if area_view.get_available_resource_ids(harvest_item).is_empty():
 			continue
 		actions.append({
 			"item_id": harvest_item,
-			"name": item_names.get(harvest_item, harvest_item),
+			"name": ShortageTextScript.item_name(harvest_item),
 			"deficit": int(missing[item_id]),
 		})
 	add_notification("shortage",

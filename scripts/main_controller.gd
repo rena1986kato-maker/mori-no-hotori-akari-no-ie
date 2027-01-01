@@ -31,6 +31,8 @@ const PanelWidgetsScript = preload("res://scripts/ui/panel_widgets.gd")
 const InventoryTextScript = preload("res://scripts/ui/inventory_text.gd")
 const DefensePanelTextScript = preload("res://scripts/ui/defense_panel_text.gd")
 const MiraPanelTextScript = preload("res://scripts/ui/mira_panel_text.gd")
+const ImmigrantPanelTextScript = preload(
+	"res://scripts/ui/immigrant_panel_text.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -3645,31 +3647,13 @@ func _immigrant_panel_button(text: String, action: Callable,
 ## request and migration conditions with what is missing, so
 ## the choice is by person, not by numbers (H.6).
 func _immigrant_card_lines(candidate_id: String) -> Array[String]:
-	var data := _immigrants.candidate_data(candidate_id)
-	var lines: Array[String] = []
-	lines.append("%s（%s）得意分野：%s" % [
-		str(data.get("name", candidate_id)),
-		str(data.get("job", "")), str(data.get("specialty", ""))])
-	lines.append("出会いの場所：%s" % str(data.get("meeting_place", "")))
-	lines.append(str(data.get("meeting_text", "")))
-	var request_parts: Array[String] = []
-	for row in _immigrants.request_rows(candidate_id, _inventory,
-			get_reserve_settings()):
-		request_parts.append("%s×%d" % [str(row["name"]),
-			int(row["required"])])
-	if _immigrants.has_field_work(candidate_id):
-		request_parts.append(str(data.get("request", {}).get(
-			"field_work_note", "現地作業（半日）")))
-	if not request_parts.is_empty():
-		lines.append("お願い：" + "、".join(request_parts))
-	var missing := _immigrant_missing_facilities(candidate_id)
-	if missing.is_empty():
-		lines.append(_immigrants.message("facility_ready",
-			"移住条件は揃っている。"))
-	else:
-		lines.append(_immigrants.message("facility_missing",
-			"移住条件がまだ足りない：%s") % "、".join(missing))
-	return lines
+	return ImmigrantPanelTextScript.card_lines(
+		_immigrants.message, candidate_id,
+		_immigrants.candidate_data(candidate_id),
+		_immigrants.request_rows(candidate_id, _inventory,
+			get_reserve_settings()),
+		_immigrants.has_field_work(candidate_id),
+		_immigrant_missing_facilities(candidate_id))
 
 
 func _refresh_immigrant_panel() -> void:
@@ -3755,10 +3739,7 @@ func _refresh_immigrant_panel() -> void:
 			else:
 				for row in _immigrants.request_rows(candidate_id,
 						_inventory, get_reserve_settings()):
-					var row_text := "%s %d/%d" % [str(row["name"]),
-						mini(int(row["current"]),
-							int(row["required"])),
-						int(row["required"])]
+					var row_text := ImmigrantPanelTextScript.request_row_text(row)
 					lines.append(row_text)
 					_immigrant_panel_label(row_text, 13,
 						Color("b8d9a0") if int(row["deficit"]) <= 0

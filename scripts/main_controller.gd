@@ -35,6 +35,8 @@ const ImmigrantPanelTextScript = preload(
 	"res://scripts/ui/immigrant_panel_text.gd")
 const TravelerPanelTextScript = preload(
 	"res://scripts/ui/traveler_panel_text.gd")
+const RitaPanelTextScript = preload(
+	"res://scripts/ui/rita_panel_text.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -4141,6 +4143,9 @@ func _rita_basket_row(label_text: String, count: int,
 
 ## Trade panel (T.2): buy rows with remaining stock, sell rows
 ## (reserve excluded), basket totals and money after, in one view.
+## Lines, rows and button labels come from rita_panel_text.gd
+## (controller split step 9); this only resolves the Rita system
+## state and maps rows and buttons back to their Callables.
 func _refresh_rita_panel() -> void:
 	if not is_instance_valid(_rita_panel_box):
 		return
@@ -4149,138 +4154,98 @@ func _refresh_rita_panel() -> void:
 		child.queue_free()
 	var state := _rita_state()
 	var stock: Dictionary = state.get("stock_remaining", {})
-	var lines: Array[String] = []
-	var title := _rita.message("panel_title", "行商人リタとの取引")
-	lines.append(title)
-	_rita_panel_label(title, 16, Color("f5d9a0"))
-	var greeting := _rita.message("greeting", "")
-	lines.append(greeting)
-	_rita_panel_label(greeting, 12, Color("b8a888"))
-	var money_line := _rita.message("money", "所持金：銅貨%d枚") \
-		% get_money_copper()
-	lines.append(money_line)
-	_rita_panel_label(money_line, 14, Color("f5d9a0"))
-	# Small order (T.3) and letter reply (L.4) sections.
 	var order: Dictionary = state.get("current_order", {})
-	var order_title := _rita.message("order_title", "小さな注文")
-	lines.append(order_title)
-	_rita_panel_label(order_title, 14, Color("b8d9a0"))
-	if order.is_empty():
-		var none_order := _rita.message("order_none", "今の注文はない。")
-		lines.append(none_order)
-		_rita_panel_label(none_order, 12, Color("b8a888"))
-	else:
-		var order_text := str(order.get("text", ""))
-		lines.append(order_text)
-		_rita_panel_label(order_text, 12)
-		var order_item := str(order.get("item_id", ""))
-		var order_sellable := _rita.sellable_counts(_inventory,
-			get_reserve_settings())
-		var order_line := _rita.message("order_line",
-			"%s（所持%d／必要%d、納品で銅貨%d枚）") % [
-			str(_rita.sell_row(order_item).get("name", order_item)),
-			int(order_sellable.get(order_item, 0)),
-			int(order.get("count", 0)),
-			int(order.get("reward_copper", 0))]
-		lines.append(order_line)
-		_rita_panel_label(order_line, 12, Color("f5d9a0"))
-		var deliver := Button.new()
-		deliver.text = _rita.message("order_deliver_button",
-			"注文を納品する")
-		deliver.disabled = int(order_sellable.get(order_item, 0)) \
-			< int(order.get("count", 0))
-		_style_button(deliver)
-		deliver.pressed.connect(deliver_rita_order)
-		_rita_panel_box.add_child(deliver)
-		var decline := Button.new()
-		decline.text = _rita.message("order_decline_button",
-			"注文を断る")
-		_style_button(decline)
-		decline.pressed.connect(decline_rita_order)
-		_rita_panel_box.add_child(decline)
-	if not str(_traveler_state().get(
-			"reply_pending_group_id", "")).is_empty():
+	var order_item := str(order.get("item_id", ""))
+	var order_item_name := ""
+	var order_owned := 0
+	if not order.is_empty():
+		order_item_name = str(
+			_rita.sell_row(order_item).get("name", order_item))
+		order_owned = int(_rita.sellable_counts(_inventory,
+			get_reserve_settings()).get(order_item, 0))
+	var content := RitaPanelTextScript.panel_content(
+		_rita.message, _travelers.message, get_money_copper(),
+		order, order_item_name, order_owned,
+		not str(_traveler_state().get(
+			"reply_pending_group_id", "")).is_empty(),
+		_rita.buy_items, stock, _rita_basket_buy,
+		_rita.sell_items,
+		_rita.sellable_counts(_inventory,
+			get_reserve_settings()),
+		_rita_basket_sell, rita_basket_evaluation())
+	_rita_panel_label(str(content["title"]), 16, Color("f5d9a0"))
+	_rita_panel_label(str(content["greeting"]), 12,
+		Color("b8a888"))
+	_rita_panel_label(str(content["money_line"]), 14,
+		Color("f5d9a0"))
+	_rita_panel_label(str(content["order_title"]), 14,
+		Color("b8d9a0"))
+	var order_lines: Array = content["order_lines"]
+	for index in order_lines.size():
+		if order.is_empty():
+			_rita_panel_label(str(order_lines[index]), 12,
+				Color("b8a888"))
+		elif index == 0:
+			_rita_panel_label(str(order_lines[index]), 12)
+		else:
+			_rita_panel_label(str(order_lines[index]), 12,
+				Color("f5d9a0"))
+	for button in content["order_buttons"]:
+		var order_button := Button.new()
+		order_button.text = str(button["label"])
+		order_button.disabled = bool(button["disabled"])
+		_style_button(order_button)
+		if str(button["action"]) == "deliver":
+			order_button.pressed.connect(deliver_rita_order)
+		else:
+			order_button.pressed.connect(decline_rita_order)
+		_rita_panel_box.add_child(order_button)
+	if not str(content["reply_label"]).is_empty():
 		var reply := Button.new()
-		reply.text = _travelers.message("reply_button",
-			"手紙の返事をリタに預ける")
+		reply.text = str(content["reply_label"])
 		_style_button(reply)
 		reply.pressed.connect(entrust_letter_reply)
 		_rita_panel_box.add_child(reply)
-	_rita_panel_label(_rita.message("buy_title", "買う品"), 14,
+	_rita_panel_label(str(content["buy_title"]), 14,
 		Color("b8d9a0"))
-	for item in _rita.buy_items:
-		var item_id := str(item.get("id", ""))
-		if not stock.has(item_id):
-			continue
-		var count := int(_rita_basket_buy.get(item_id, 0))
-		var row_text := "%s　%d枚（%s）" % [str(item.get("name", item_id)),
-			int(item.get("price", 0)),
-			_rita.message("stock", "在庫%d") % int(stock[item_id])]
-		lines.append(row_text)
-		_rita_basket_row(row_text, count,
+	for row in content["buy_rows"]:
+		var item_id := str(row["item_id"])
+		var count := int(row["count"])
+		_rita_basket_row(str(row["text"]), count,
 			set_rita_basket_buy.bind(item_id, count - 1),
 			set_rita_basket_buy.bind(item_id, count + 1),
-			count >= int(stock[item_id]))
-	_rita_panel_label(_rita.message("sell_title", "売る品"), 14,
+			bool(row["plus_disabled"]))
+	_rita_panel_label(str(content["sell_title"]), 14,
 		Color("b8d9a0"))
-	var sellable := _rita.sellable_counts(_inventory,
-		get_reserve_settings())
-	if sellable.is_empty():
-		var none_line := _rita.message("sell_none", "売れる品がない。")
-		lines.append(none_line)
-		_rita_panel_label(none_line, 12, Color("b8a888"))
-	for item in _rita.sell_items:
-		var item_id := str(item.get("id", ""))
-		if not sellable.has(item_id):
-			continue
-		var count := int(_rita_basket_sell.get(item_id, 0))
-		var row_text := "%s　%d枚（%s）" % [str(item.get("name", item_id)),
-			int(item.get("price", 0)),
-			_rita.message("owned", "所持%d") % int(sellable[item_id])]
-		lines.append(row_text)
-		_rita_basket_row(row_text, count,
+	if not str(content["sell_none_line"]).is_empty():
+		_rita_panel_label(str(content["sell_none_line"]), 12,
+			Color("b8a888"))
+	for row in content["sell_rows"]:
+		var item_id := str(row["item_id"])
+		var count := int(row["count"])
+		_rita_basket_row(str(row["text"]), count,
 			set_rita_basket_sell.bind(item_id, count - 1),
 			set_rita_basket_sell.bind(item_id, count + 1),
-			count >= int(sellable[item_id]))
-	var evaluation := rita_basket_evaluation()
-	var basket_line := _rita.message("basket",
-		"籠：買う合計 %d枚 − 売る合計 %d枚 ＝ 差額 %d枚") % [
-		int(evaluation.get("buy_total", 0)),
-		int(evaluation.get("sell_total", 0)),
-		int(evaluation.get("diff", 0))]
-	lines.append(basket_line)
-	_rita_panel_label(basket_line, 14, Color("f5d9a0"))
-	var after_line := _rita.message("money_after",
-		"確定後の所持金：銅貨%d枚") % int(
-		evaluation.get("money_after", get_money_copper()))
-	lines.append(after_line)
-	_rita_panel_label(after_line, 13)
-	var reason := str(evaluation.get("reason", ""))
-	var reason_line := ""
-	match reason:
-		"empty":
-			reason_line = _rita.message("empty_basket", "籠が空だ。")
-		"shortage":
-			reason_line = _rita.message("shortage",
-				"銅貨が%d枚足りない。") % int(
-				evaluation.get("shortage", 0))
-		"cart_full":
-			reason_line = _rita.message("cart_full",
-				"荷車がいっぱい。")
-	if not reason_line.is_empty():
-		lines.append(reason_line)
-		_rita_panel_label(reason_line, 12, Color("f0c8a0"))
+			bool(row["plus_disabled"]))
+	_rita_panel_label(str(content["basket_line"]), 14,
+		Color("f5d9a0"))
+	_rita_panel_label(str(content["after_line"]), 13)
+	if not str(content["reason_line"]).is_empty():
+		_rita_panel_label(str(content["reason_line"]), 12,
+			Color("f0c8a0"))
 	var confirm := Button.new()
-	confirm.text = _rita.message("confirm_button", "取引を確定する")
-	confirm.disabled = not bool(evaluation.get("ok", false))
+	confirm.text = str(content["confirm_label"])
+	confirm.disabled = bool(content["confirm_disabled"])
 	_style_button(confirm)
 	confirm.pressed.connect(confirm_rita_trade)
 	_rita_panel_box.add_child(confirm)
 	var close := Button.new()
-	close.text = _rita.message("close_button", "閉じる")
+	close.text = str(content["close_label"])
 	_style_button(close)
 	close.pressed.connect(close_rita_panel)
 	_rita_panel_box.add_child(close)
+	var lines: Array[String] = []
+	lines.assign(content["lines"])
 	_rita_panel_text = "\n".join(lines)
 
 

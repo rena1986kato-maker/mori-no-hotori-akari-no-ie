@@ -39,6 +39,8 @@ const RitaPanelTextScript = preload(
 	"res://scripts/ui/rita_panel_text.gd")
 const MapPanelTextScript = preload(
 	"res://scripts/ui/map_panel_text.gd")
+const OrderListTextScript = preload(
+	"res://scripts/ui/order_list_text.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -5979,29 +5981,26 @@ func _refresh_harvest_order_list() -> void:
 		var row := HBoxContainer.new()
 		row.name = "HarvestOrderRow_%d" % int(order.get("id", 0))
 		var label := Label.new()
-		var state_prefix := "▶ " if index == 0 else "　"
-		var urgent_prefix := "【緊急】" if bool(order.get("urgent", false)) else ""
-		if str(order.get("kind", "normal")) == "target":
-			label.text = "%s%s%s 目標%d個（在庫%d）" % [state_prefix, urgent_prefix, order.get("name", "素材"), int(order.get("quantity", 0)), int(_inventory.get(str(order.get("item_id", "")), 0))]
-		else:
-			label.text = "%s%s%s %d/%d個" % [state_prefix, urgent_prefix, order.get("name", "素材"), int(order.get("collected", 0)), int(order.get("quantity", 0))]
+		label.text = OrderListTextScript.harvest_order_text(
+			order, index == 0,
+			int(_inventory.get(str(order.get("item_id", "")), 0)))
 		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_style_label(label, 13)
 		row.add_child(label)
 		var up_button := Button.new()
-		up_button.text = "↑"
+		up_button.text = OrderListTextScript.up_button_text()
 		up_button.disabled = index == 0
 		up_button.pressed.connect(move_harvest_order.bind(int(order["id"]), -1))
 		_style_button(up_button)
 		row.add_child(up_button)
 		var down_button := Button.new()
-		down_button.text = "↓"
+		down_button.text = OrderListTextScript.down_button_text()
 		down_button.disabled = index >= _harvest_orders.size() - 1
 		down_button.pressed.connect(move_harvest_order.bind(int(order["id"]), 1))
 		_style_button(down_button)
 		row.add_child(down_button)
 		var cancel_button := Button.new()
-		cancel_button.text = "取消"
+		cancel_button.text = OrderListTextScript.cancel_button_text()
 		cancel_button.pressed.connect(cancel_harvest_order.bind(int(order["id"])))
 		_style_button(cancel_button)
 		row.add_child(cancel_button)
@@ -6016,26 +6015,16 @@ func _refresh_harvest_order_list() -> void:
 		var gather_row := HBoxContainer.new()
 		gather_row.name = "FarGatherOrderRow_%d" % index
 		var gather_label := Label.new()
-		if str(area_order.get("kind", "")) == "explore":
-			gather_label.text = _exploration.message("order_row",
-				"探索：%s（危険度%d）") % [
-				_areas.display_name(_area_state(),
-					str(area_order.get("to", ""))),
-				int(area_order.get("danger", 0))]
-		else:
-			gather_label.text = _areas.message("far_gather_order_row",
-				"遠出採取：%s・%s×%d") % [
-				_areas.display_name(_area_state(),
-					str(area_order.get("to", ""))),
-				_areas.item_name(str(area_order.get("item_id", ""))),
-				int(area_order.get("quantity", 0))]
-		if bool(area_order.get("deferred", false)):
-			gather_label.text += "（明日に持ち越し）"
+		gather_label.text = OrderListTextScript.area_order_text(
+			_areas.message, _exploration.message, area_order,
+			_areas.display_name(_area_state(),
+				str(area_order.get("to", ""))),
+			_areas.item_name(str(area_order.get("item_id", ""))))
 		gather_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_style_label(gather_label, 13)
 		gather_row.add_child(gather_label)
 		var gather_cancel := Button.new()
-		gather_cancel.text = "取消"
+		gather_cancel.text = OrderListTextScript.cancel_button_text()
 		gather_cancel.pressed.connect(cancel_area_order.bind(index))
 		_style_button(gather_cancel)
 		gather_row.add_child(gather_cancel)

@@ -20,7 +20,7 @@ func configure(config: Dictionary) -> void:
 	energy = float(start.get("energy", 100.0))
 	body_temperature = float(start.get("body_temperature", 80.0))
 
-func advance(game_minutes: int, absolute_start_minute: int, is_working: bool, indoors: bool, near_fire: bool) -> void:
+func advance(game_minutes: int, absolute_start_minute: int, is_working: bool, indoors: bool, near_fire: bool, cold_multiplier: float = 1.0) -> void:
 	var rates: Dictionary = _config.get("rates_per_game_hour", {})
 	for offset in range(maxi(game_minutes, 0)):
 		var absolute_minute := absolute_start_minute + offset
@@ -39,7 +39,7 @@ func advance(game_minutes: int, absolute_start_minute: int, is_working: bool, in
 		elif near_fire:
 			body_temperature += float(rates.get("body_temperature_gain_near_fire", 20.0)) / 60.0
 		elif minute_of_day >= 1110 or minute_of_day < 330:
-			body_temperature -= float(rates.get("body_temperature_loss_spring_night", 4.0)) / 60.0
+			body_temperature -= float(rates.get("body_temperature_loss_spring_night", 4.0)) * cold_multiplier / 60.0
 		fullness = clampf(fullness, 0.0, 100.0)
 		energy = clampf(energy, 0.0, 100.0)
 		body_temperature = clampf(body_temperature, 0.0, 100.0)

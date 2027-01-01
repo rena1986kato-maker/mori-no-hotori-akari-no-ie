@@ -53,9 +53,20 @@ func survey_minutes() -> int:
 	return int(rules.get("survey_signpost_minutes", 30))
 
 
-func travel_minutes(distance: int) -> int:
+## One-way minutes; snow is 1.25x and the unlocked shortcut
+## saves 30 minutes at distance 2+ (appendix G.3 / V.2).
+func travel_minutes(distance: int, snow: bool = false,
+		shortcut: bool = false) -> int:
 	var table: Dictionary = rules.get("one_way_minutes_by_distance", {})
-	return int(table.get(str(maxi(distance, 1)), 45))
+	var minutes := int(table.get(str(maxi(distance, 1)), 45))
+	var shortcut_rules: Dictionary = rules.get("shortcut", {})
+	if shortcut and distance >= int(
+			shortcut_rules.get("applies_from_distance", 2)):
+		minutes -= int(shortcut_rules.get("saving_minutes", 30))
+	if snow:
+		minutes = int(ceil(float(minutes) * float(
+			rules.get("snow_travel_multiplier", 1.25))))
+	return minutes
 
 
 func return_by_minute() -> int:
@@ -67,16 +78,19 @@ func return_by_minute() -> int:
 ## allow the round trip (plus the gathering itself) so the 18:00
 ## return cutoff (G.3) can defer it.
 func order_minutes(kind: String, target_distance: int,
-		gather_minutes: int = 0) -> int:
+		gather_minutes: int = 0, snow: bool = false,
+		shortcut: bool = false) -> int:
 	if kind == "survey":
 		return survey_minutes()
-	return travel_minutes(target_distance) * 2 + gather_minutes
+	return travel_minutes(target_distance, snow, shortcut) * 2 \
+		+ gather_minutes
 
 
 func can_finish_by(minute_of_day: int, kind: String,
-		target_distance: int, gather_minutes: int = 0) -> bool:
+		target_distance: int, gather_minutes: int = 0,
+		snow: bool = false, shortcut: bool = false) -> bool:
 	return minute_of_day + order_minutes(kind, target_distance,
-		gather_minutes) <= return_by_minute()
+		gather_minutes, snow, shortcut) <= return_by_minute()
 
 
 func carry_capacity() -> int:

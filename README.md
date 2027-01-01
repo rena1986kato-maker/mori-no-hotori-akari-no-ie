@@ -153,3 +153,23 @@ autosave. The one-day stay, axe sharpening and migration (S.3/S.4)
 come in step 2.
 
 The first immigrant Mira's scenario (spec appendix S) is complete: she appears at the beast-trail entrance, asks for wood x3 and old nails x3, stays one day at the base (sharpening the shared axe to felling speed x1.2), and moves in once a vacant house with a bed and a stove are ready (`data/mira.json`, `tests/test_mira_scenario.gd`, spec v1.26 in `docs/`). Turning off "accept immigrants" freezes the scenario for the alone path.
+
+Seasons and unlocks (spec v1.35 appendix V.5 step 1,
+`data/seasons.json`, `scripts/simulation/season_system.gd`,
+`tests/test_seasons_unlocks.gd`): the clock shows the calendar
+(28 days per season, 112 per year) and today's weather, with
+tomorrow's forecast from 18:00. Weather is deterministic from the
+saved world seed (clear / cloudy / rain / snow / storm at the
+appendix V.1 rates; the first 14 days stay storm-free) and scales
+outdoor work (rain x0.8, snow x0.7 and movement x0.8, storm stops
+outdoor orders until tomorrow, darkness x0.7 away from light).
+Seasonal gather multipliers (summer berries and herbs, autumn
+mushrooms, winter x0.7), seasonal events at 18:00 (summer and
+harvest festivals, lantern night, new year), and the unlock table
+(merchant spring 3, traveler and simple handwork spring 7, summer
+crops, autumn preserved food with a drying rack, winter handwork
+and winter clothes, new crops, village festival at 3 residents,
+shortcut at 5 buildings) are implemented; locked recipes show
+their reason in the instruction panel. Weather and unlock flags
+are saved in the world state; old saves read as clear today with
+day-based unlocks re-judged.

@@ -21,6 +21,7 @@ const TravelerScript = preload("res://scripts/actors/traveler.gd")
 const AreaSystemScript = preload("res://scripts/simulation/area_system.gd")
 const ImmigrantSystemScript = preload("res://scripts/simulation/immigrant_system.gd")
 const ImmigrantCandidateScript = preload("res://scripts/actors/immigrant_candidate.gd")
+const SeasonSystemScript = preload("res://scripts/simulation/season_system.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -82,6 +83,9 @@ var _inventory: Dictionary = {
 	"herb": 0,
 	"medicinal_herb": 0,
 	"flower_seed": 0,
+	# Seasonal unlock products (appendix V.2).
+	"preserved_food": 0,
+	"winter_clothes": 0,
 }
 var _pending_resource_id: String = ""
 var _harvest_orders: Array[Dictionary] = []
@@ -212,6 +216,12 @@ var _help_goal_toggle: CheckBox
 # restored as-is from now on (appendix M.4) so those stages only fill
 # them in. Money starts at copper 30 (appendix K).
 var _world_extras: Dictionary = _default_world_extras()
+# Seasons, weather and unlocks (appendix V.5 step 1): state lives
+# in _world_extras["weather"] / ["unlocks"] so saves carry it.
+var _seasons = SeasonSystemScript.new()
+var _recipe_buttons: Dictionary = {}
+var _work_minutes_carry: float = 0.0
+var _gather_carry: Dictionary = {}
 
 static func _default_world_extras() -> Dictionary:
 	return {
@@ -258,6 +268,7 @@ func _load_simulation_config() -> void:
 	_travelers.load_config()
 	_areas.load_config()
 	_immigrants.load_config()
+	_seasons.load_config()
 	if _area_graph.is_empty():
 		_area_graph = _areas.normalize_state({})
 	var saved_settings: Dictionary = _saves.load_settings()
@@ -515,6 +526,7 @@ func _build_hud() -> void:
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		_style_button(button)
 		button.pressed.connect(_on_recipe_pressed.bind(str(recipe.get("id", ""))))
+		_recipe_buttons[str(recipe.get("id", ""))] = button
 		recipe_list.add_child(button)
 	var ghost_title := Label.new()
 	ghost_title.text = "工事（設計図・完成物の移動と撤去）"
@@ -651,6 +663,7 @@ func _build_hud() -> void:
 	_update_mini_title()
 	_refresh_harvest_order_list()
 	_refresh_ghost_list()
+	_refresh_recipe_buttons()
 
 # --- HUD visibility and notifications (appendix N) ---
 
@@ -946,11 +959,206 @@ func _show_goal_bubble(index: int) -> void:
 	settler.show_bubble(str(goal.get("bubble", "")))
 
 
+# --- Seasons, weather and unlocks (appendix V.5 step 1) ---
+
+## Weather state, normalized in place. Old saves without a seed
+## read as clear today with the default seed (V.5).
+func _weather_state() -> Dictionary:
+	var state = _world_extras.get("weather", {})
+	if not state is Dictionary:
+		state = {}
+		_world_extras["weather"] = state
+	if not state.has("seed"):
+		state["seed"] = _seasons.default_seed()
+		state["type"] = str(state.get("type", "clear"))
+		state["day"] = _clock.total_day_index
+	for key in ["announced_season_day", "announced_event_day",
+			"storm_announced_day"]:
+		if not state.has(key):
+			state[key] = -1
+	return state
+
+
+func _unlocks_state() -> Dictionary:
+	var state = _world_extras.get("unlocks", {})
+	if not state is Dictionary:
+		state = {}
+		_world_extras["unlocks"] = state
+	return state
+
+
+func is_unlocked(unlock_id: String) -> bool:
+	return _unlocks_state().has(unlock_id)
+
+
+func get_unlocks() -> Dictionary:
+	return _unlocks_state().duplicate(true)
+
+
+## Today's weather, derived from the world seed and the day so a
+## reload never re-rolls it (V.1).
+func today_weather() -> String:
+	var state := _weather_state()
+	if int(state.get("day", -1)) != _clock.total_day_index:
+		state["type"] = _seasons.weather_for_day(
+			int(state["seed"]), _clock.total_day_index)
+		state["day"] = _clock.total_day_index
+	return str(state.get("type", "clear"))
+
+
+func tomorrow_weather() -> String:
+	var state := _weather_state()
+	return _seasons.weather_for_day(
+		int(state["seed"]), _clock.total_day_index + 1)
+
+
+## Buildings for the shortcut unlock: the initial hut plus placed
+## houses (the only building recipe so far).
+func building_count() -> int:
+	var count: int = area_view.get_building_snapshot().size()
+	for object_data in area_view.get_object_snapshot():
+		if str(object_data.get("kind", "")) == "vacant_house":
+			count += 1
+	return count
+
+
+func _unlock_context() -> Dictionary:
+	return {
+		"total_day": _clock.total_day_index,
+		"residents": resident_count(),
+		"buildings": building_count(),
+		"vacant_house_ready": not ready_vacant_house_ids().is_empty() \
+			or not _immigrant_state().get("slots", []).is_empty(),
+		"yona_resident": _yona_resident(),
+	}
+
+
+## Season change, unlocks, seasonal event and storm notice.
+## Called as time advances and right after a building completes
+## or a resident moves in (V.2). Unlocks notify once, bubble and
+## autosave; already-unlocked flags are never lost.
+func check_season_events() -> void:
+	var state := _weather_state()
+	var weather := today_weather()
+	var cal := _seasons.calendar(_clock.total_day_index)
+	if int(cal["day_of_season"]) == 1 \
+			and _clock.total_day_index > 0 \
+			and _clock.minute_of_day >= 360 \
+			and int(state["announced_season_day"]) \
+			!= _clock.total_day_index:
+		state["announced_season_day"] = _clock.total_day_index
+		var text := _seasons.message("season_changed", "%sになった。") \
+			% str(cal["season_name"])
+		add_notification("info", text)
+		settler.show_bubble(text)
+	var context := _unlock_context() \
+		if _unlocks_state().size() < _seasons.unlock_entries().size() \
+		else {}
+	var unlocked_any := false
+	for entry in _seasons.unlock_entries():
+		var unlock_id := str(entry.get("id", ""))
+		if unlock_id.is_empty() or is_unlocked(unlock_id):
+			continue
+		if _seasons.unlock_due(entry, context):
+			_unlocks_state()[unlock_id] = _clock.total_day_index
+			unlocked_any = true
+			add_notification("important",
+				str(entry.get("message", unlock_id)))
+			settler.show_bubble(_seasons.message(
+				"unlock_bubble", "できることが増えた。"))
+	if unlocked_any:
+		_refresh_recipe_buttons()
+		autosave_now("unlock")
+	if weather == "storm" and int(state["storm_announced_day"]) \
+			!= _clock.total_day_index:
+		state["storm_announced_day"] = _clock.total_day_index
+		add_notification("info", _seasons.message("storm_stopped",
+			"嵐のため屋外の作業を止めて、屋内で過ごす。指示は明日に持ち越す。"))
+	var event := _seasons.event_for_day(_clock.total_day_index)
+	if not event.is_empty() \
+			and _clock.minute_of_day >= int(event.get("minute", 1080)) \
+			and int(state["announced_event_day"]) \
+			!= _clock.total_day_index:
+		state["announced_event_day"] = _clock.total_day_index
+		var large := is_unlocked("village_festival")
+		var text := str(event.get("large_text" if large else "text", ""))
+		add_notification("info", text)
+		settler.show_bubble(text)
+	_update_clock_display()
+
+
+## Old saves: weather reads as clear today (handled in
+## _weather_state) and unlocks are re-judged from the day count
+## silently, so returning in autumn does not replay notices (V.5).
+func _normalize_season_state_on_load(world: Dictionary) -> void:
+	_weather_state()
+	today_weather()
+	var context := _unlock_context()
+	for entry in _seasons.unlock_entries():
+		var unlock_id := str(entry.get("id", ""))
+		if unlock_id.is_empty() or is_unlocked(unlock_id):
+			continue
+		var condition: Dictionary = entry.get("condition", {})
+		if str(condition.get("type", "")) in ["total_day", "new_crops"] \
+				and _seasons.unlock_due(entry, context):
+			_unlocks_state()[unlock_id] = _clock.total_day_index
+
+
+## Recipe buttons carry the locked reason in their label (V.2).
+func _refresh_recipe_buttons() -> void:
+	for recipe_id in _recipe_buttons:
+		var button: Button = _recipe_buttons[recipe_id]
+		if not is_instance_valid(button):
+			continue
+		var recipe: Dictionary = _crafting.get_recipe(str(recipe_id))
+		var label := str(recipe.get("name", recipe_id))
+		var unlock_id := str(recipe.get("unlock_id", ""))
+		if not unlock_id.is_empty() and not is_unlocked(unlock_id):
+			label += "（%s）" % _seasons.locked_reason(unlock_id)
+		button.text = label
+
+
+func recipe_button_text(recipe_id: String) -> String:
+	var button: Button = _recipe_buttons.get(recipe_id)
+	return button.text if is_instance_valid(button) else ""
+
+
+## Outdoor work minutes after weather / darkness scaling, with a
+## fractional carry so small advances are not lost (V.1).
+func _scaled_outdoor_minutes(minutes: int) -> int:
+	if minutes <= 0:
+		return 0
+	var cell := _settler_cell()
+	var near_light: bool = area_view.is_near_fire(cell, 4) \
+		or area_view.is_sheltered(cell)
+	var multiplier := _seasons.work_multiplier(today_weather(),
+		_clock.season_index, _clock.minute_of_day, near_light)
+	_work_minutes_carry += float(minutes) * multiplier
+	var scaled := floori(_work_minutes_carry)
+	_work_minutes_carry -= float(scaled)
+	return scaled
+
+
+## Seasonal gather yield with a fractional carry per item, so
+## winter x0.7 and summer berries x1.5 average out (V.1).
+func _seasonal_gather_amount(item_id: String, amount: int) -> int:
+	var multiplier := _seasons.gather_multiplier(
+		_clock.season_index, item_id)
+	if is_equal_approx(multiplier, 1.0):
+		return amount
+	var total := float(amount) * multiplier \
+		+ float(_gather_carry.get(item_id, 0.0))
+	var gained := floori(total)
+	_gather_carry[item_id] = total - float(gained)
+	return gained
+
+
 func _process(delta: float) -> void:
 	settler.movement_paused = _clock.paused
 	if _game_started and not _clock.paused:
 		_play_seconds += delta
-	settler.movement_speed_multiplier = _clock.speed_multiplier
+	settler.movement_speed_multiplier = _clock.speed_multiplier \
+		* _seasons.movement_multiplier(today_weather())
 	var absolute_start_minute: int = _clock.total_day_index * 1440 + _clock.minute_of_day
 	var previous_day_index: int = _clock.total_day_index
 	var advanced_minutes: int = _clock.advance(delta)
@@ -977,7 +1185,9 @@ func _process(delta: float) -> void:
 		var current_cell: Vector2i = area_view.world_to_tile(area_view.to_local(settler.global_position))
 		var sheltered: bool = area_view.is_sheltered(current_cell)
 		var near_fire: bool = area_view.is_near_fire(current_cell, 4)
-		_needs.advance(advanced_minutes, absolute_start_minute, settler.is_moving, sheltered, near_fire)
+		_needs.advance(advanced_minutes, absolute_start_minute, settler.is_moving, sheltered, near_fire,
+			_seasons.cold_multiplier(today_weather(), _clock.season_index,
+				int(_inventory.get("winter_clothes", 0)) > 0))
 	if _game_started:
 		_handle_autonomous_action()
 		# Mira scenario (S.1/S.2): appearance at 9:00, old-nail
@@ -985,14 +1195,16 @@ func _process(delta: float) -> void:
 		# visit/delivery once the resident is free (next morning
 		# after an evening order, S.1).
 		if advanced_minutes > 0:
+			check_season_events()
 			check_mira_events()
 			check_rita_events()
 			check_traveler_events()
 			check_immigrant_events()
 		_dispatch_mira_action()
 		if advanced_minutes > 0:
-			advance_area_orders(advanced_minutes)
-			advance_immigrant_orders(advanced_minutes)
+			var outdoor_minutes := _scaled_outdoor_minutes(advanced_minutes)
+			advance_area_orders(outdoor_minutes)
+			advance_immigrant_orders(outdoor_minutes)
 		_dispatch_area_order()
 		_dispatch_immigrant_action()
 		# Construction (Q.2/Q.3): the resident carries and builds
@@ -1005,7 +1217,7 @@ func _process(delta: float) -> void:
 				and _pending_placement_recipe_id.is_empty() \
 				and not _mira_walking() and not _area_order_active() \
 				and not _immigrant_action_active():
-			advance_construction(advanced_minutes)
+			advance_construction(_scaled_outdoor_minutes(advanced_minutes))
 			_send_settler_to_construction()
 			_advance_auto_craft(advanced_minutes)
 			_advance_or_start_leisure(advanced_minutes)
@@ -1707,6 +1919,7 @@ func _judge_mira_migration() -> void:
 				_mira.message("resident_bubble", "ここが私の家か"))
 		_refresh_mira_panel()
 		autosave_now("mira_resident")
+		check_season_events()
 		return
 	state["state"] = "awaiting_migration"
 	var missing: Array = check.get("missing", [])
@@ -2532,6 +2745,7 @@ func _judge_immigrant_migration(candidate_id: String) -> void:
 			.candidate_data(candidate_id).get("resident_text", "")))
 		_refresh_immigrant_panel()
 		autosave_now("immigrant_resident")
+		check_season_events()
 		return
 	entry["state"] = "move_wait"
 	var missing: Array = check.get("missing", [])
@@ -4164,7 +4378,14 @@ func _refresh_traveler_panel() -> void:
 
 
 func _update_clock_display() -> void:
-	_clock_label.text = "%s　%s\n%s　｜　表示: %s" % [
+	var weather_text := _seasons.message("weather_today", "天気：%s") \
+		% _seasons.weather_name(today_weather())
+	if _clock.minute_of_day >= _seasons.forecast_minute():
+		weather_text += "　" + _seasons.message(
+			"weather_forecast", "明日の天気：%s") \
+			% _seasons.weather_name(tomorrow_weather())
+	_clock_label.text = "%s　%s　%s\n%s　｜　表示: %s" % [
+		weather_text,
 		_clock.date_text(),
 		_clock.time_text(),
 		"停止中" if _clock.paused else ("早送り ×3" if is_equal_approx(_clock.speed_multiplier, _fast_forward_multiplier) else "通常速度"),
@@ -4298,6 +4519,24 @@ func _on_recipe_pressed(recipe_id: String) -> void:
 	area_view.hide_placement_preview()
 	var recipe: Dictionary = _crafting.get_recipe(recipe_id)
 	if recipe.is_empty():
+		return
+	# Seasonal unlock gate (V.2): locked recipes show their reason,
+	# distinct from a material shortage, and cannot be ordered yet.
+	var unlock_id := str(recipe.get("unlock_id", ""))
+	if not unlock_id.is_empty() and not is_unlocked(unlock_id):
+		_status_label.text = _seasons.message("recipe_locked",
+			"%sはまだ作れない（%s）。") % [
+			str(recipe.get("name", recipe_id)),
+			_seasons.locked_reason(unlock_id)]
+		settler.show_bubble(_status_label.text)
+		return
+	var facility_id := str(recipe.get("requires_facility", ""))
+	if not facility_id.is_empty() and not _facility_present(facility_id):
+		_status_label.text = _seasons.message("recipe_needs_facility",
+			"%sには%sが必要だ。") % [
+			str(recipe.get("name", recipe_id)),
+			str(recipe.get("requires_facility_name", facility_id))]
+		settler.show_bubble(_status_label.text)
 		return
 	if str(recipe.get("kind", "")) == "material":
 		var result: Dictionary = _crafting.craft_material(recipe_id, _inventory)
@@ -5066,6 +5305,8 @@ func _finish_ghost(ghost: Dictionary) -> void:
 	_refresh_inventory()
 	_refresh_goal_card(_game_started)
 	_refresh_ghost_list()
+	# Building-count unlocks judge right away (V.2).
+	check_season_events()
 
 
 ## Walk the resident toward the first workable ghost so carrying and
@@ -5425,6 +5666,11 @@ func _find_resource_for_order(order: Dictionary, start: Vector2i) -> String:
 	return best_resource_id
 
 func _dispatch_current_harvest_order() -> void:
+	if today_weather() == "storm":
+		# Storm (V.1): outdoor work stops, orders carry to tomorrow.
+		_harvest_order_notice.text = _seasons.message("storm_stopped",
+			"嵐のため屋外の作業を止めて、屋内で過ごす。指示は明日に持ち越す。")
+		return
 	if _area_order_active():
 		return
 	while not _harvest_orders.is_empty():
@@ -5486,7 +5732,8 @@ func _harvest_for_current_order() -> void:
 		_dispatch_current_harvest_order()
 		return
 	var item_id := str(result.get("item_id", ""))
-	var amount := int(result.get("amount", 1))
+	var amount := _seasonal_gather_amount(item_id,
+		int(result.get("amount", 1)))
 	_inventory[item_id] = int(_inventory.get(item_id, 0)) + amount
 	order["collected"] = int(order.get("collected", 0)) + amount
 	_refresh_inventory()
@@ -5532,7 +5779,8 @@ func _on_settler_arrived() -> void:
 		_status_label.text = "その素材は採り尽くされていた。"
 		return
 	var item_id := str(result.get("item_id", ""))
-	_inventory[item_id] = int(_inventory.get(item_id, 0)) + int(result.get("amount", 1))
+	_inventory[item_id] = int(_inventory.get(item_id, 0)) \
+		+ _seasonal_gather_amount(item_id, int(result.get("amount", 1)))
 	_refresh_inventory()
 	_status_label.text = "%sを1個集めた。残り%d個。" % [result.get("name", "素材"), result.get("remaining", 0)]
 
@@ -5562,6 +5810,14 @@ func _refresh_inventory() -> void:
 				_immigrants.item_name(request_id), held_count])
 	if not request_parts.is_empty():
 		_inventory_label.text += "\n　　　" + "　".join(request_parts)
+	var seasonal_parts: Array[String] = []
+	for seasonal in [["preserved_food", "保存食"],
+			["winter_clothes", "冬服"]]:
+		var held_seasonal := int(_inventory.get(seasonal[0], 0))
+		if held_seasonal >= 1:
+			seasonal_parts.append("%s %d" % [seasonal[1], held_seasonal])
+	if not seasonal_parts.is_empty():
+		_inventory_label.text += "\n　　　" + "　".join(seasonal_parts)
 	if bool(_mira_state().get("axe_sharpened", false)):
 		_inventory_label.text += "\n" + str(_mira.stay.get(
 			"axe_name_sharpened", "ガルドの斧（研いだ）")) \
@@ -5761,7 +6017,10 @@ func _far_gather_planned(order: Dictionary) -> int:
 	var node := _areas.node_by_id(_area_state(),
 		str(order.get("to", "")))
 	var spot := _areas.spot_for(node, str(order.get("item_id", "")))
-	return mini(int(order.get("quantity", _areas.carry_capacity())),
+	var wanted := int(round(float(int(order.get("quantity",
+		_areas.carry_capacity()))) * _seasons.gather_multiplier(
+		_clock.season_index, str(order.get("item_id", "")))))
+	return mini(maxi(wanted, 0),
 		mini(_areas.carry_capacity(),
 			int(spot.get("remaining", 0))))
 
@@ -5778,6 +6037,8 @@ func _far_gather_has_light(order: Dictionary) -> bool:
 ## harvest orders and Mira. An order that cannot return by 18:00
 ## stays queued for tomorrow with the reason shown (U.2/G.3).
 func _dispatch_area_order() -> bool:
+	if today_weather() == "storm":
+		return false
 	var orders := _area_orders()
 	if orders.is_empty():
 		return false
@@ -5809,7 +6070,8 @@ func _dispatch_area_order() -> bool:
 			_far_gather_planned(order),
 			_far_gather_has_light(order))
 	if not _areas.can_finish_by(_clock.minute_of_day,
-			str(order.get("kind", "")), distance, gather_minutes):
+			str(order.get("kind", "")), distance, gather_minutes,
+			today_weather() == "snow", is_unlocked("shortcut")):
 		if not bool(order.get("deferred", false)):
 			order["deferred"] = true
 			_status_label.text = _areas.message("deferred_evening",
@@ -5879,10 +6141,12 @@ func _begin_area_work() -> void:
 		order["remaining"] = _areas.order_minutes("gather",
 			int(target.get("distance", 1)),
 			_areas.gather_minutes(str(target.get("kind", "")),
-				planned, has_light))
+				planned, has_light),
+			today_weather() == "snow", is_unlocked("shortcut"))
 	else:
 		order["remaining"] = _areas.travel_minutes(
-			int(target.get("distance", 1)))
+			int(target.get("distance", 1)),
+			today_weather() == "snow", is_unlocked("shortcut"))
 	_refresh_map_panel()
 	_refresh_harvest_order_list()
 
@@ -6158,6 +6422,23 @@ func is_title_visible() -> bool:
 
 func start_new_game() -> void:
 	_area_graph = _areas.generate(randi())
+	# Fresh world seed for deterministic weather; unlocks reset
+	# (V.1). The first 14 days stay storm-free so the opening
+	# goals are never stalled by weather.
+	var world_seed := randi()
+	for attempt in range(100):
+		var calm := true
+		for day in range(14):
+			if _seasons.weather_for_day(world_seed, day) == "storm":
+				calm = false
+				break
+		if calm:
+			break
+		world_seed = randi()
+	_world_extras["weather"] = {"seed": world_seed, "type": "clear",
+		"day": -1, "announced_season_day": -1,
+		"announced_event_day": -1, "storm_announced_day": -1}
+	_world_extras["unlocks"] = {}
 	_refresh_map_panel()
 	_update_mini_title()
 	_game_started = true
@@ -6174,6 +6455,7 @@ func start_new_game() -> void:
 	_refresh_mira_presence()
 	_refresh_mira_panel()
 	_refresh_immigrant_presence()
+	check_season_events()
 	check_mira_events()
 	check_rita_events()
 	check_traveler_events()
@@ -6203,6 +6485,7 @@ func load_from_slot(slot_id: String) -> bool:
 	_refresh_goal_card(false)
 	# Appearance / replenishment that fell due while away, and a
 	# queued Mira order resumes walking (S.1/S.5).
+	check_season_events()
 	check_mira_events()
 	check_rita_events()
 	check_traveler_events()
@@ -6473,5 +6756,8 @@ func apply_world(world: Dictionary) -> void:
 	close_rita_panel()
 	_refresh_rita_presence()
 	_sync_reserve_ui()
+	_normalize_season_state_on_load(world)
+	_refresh_recipe_buttons()
 	_update_camera_targets()
 	_update_daylight()
+	_update_clock_display()

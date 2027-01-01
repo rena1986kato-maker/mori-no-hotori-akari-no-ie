@@ -8,6 +8,11 @@
     { "id": "storage_box", "name": "貯蔵箱", "kind": "placeable", "object_kind": "storage_box", "footprint": [2, 1], "costs": { "plank": 6 } },
     { "id": "stove", "name": "かまど", "kind": "placeable", "object_kind": "stove", "footprint": [2, 2], "costs": { "stone": 10, "clay": 5 } },
     { "id": "bed", "name": "ベッド", "kind": "placeable", "object_kind": "bed", "footprint": [2, 1], "requires_indoors": true, "costs": { "plank": 4, "grass": 5 } },
-    { "id": "vacant_house", "name": "空き家", "kind": "placeable", "object_kind": "vacant_house", "footprint": [6, 5], "costs": { "plank": 20, "stone_material": 8, "grass": 20 } }
+    { "id": "vacant_house", "name": "空き家", "kind": "placeable", "object_kind": "vacant_house", "footprint": [6, 5], "costs": { "plank": 20, "stone_material": 8, "grass": 20 } },
+    { "id": "rope", "name": "縄を1本作る", "kind": "material", "output_item": "rope", "output_amount": 1, "costs": { "grass": 3 }, "unlock_id": "simple_handwork" },
+    { "id": "cloth", "name": "布を1枚作る", "kind": "material", "output_item": "cloth", "output_amount": 1, "costs": { "grass": 5 }, "unlock_id": "simple_handwork" },
+    { "id": "drying_rack", "name": "干し棚", "kind": "placeable", "object_kind": "drying_rack", "footprint": [2, 1], "costs": { "branch": 6, "rope": 2 }, "unlock_id": "preserved_food" },
+    { "id": "preserved_food", "name": "保存食を1個作る", "kind": "material", "output_item": "preserved_food", "output_amount": 1, "costs": { "berries": 3, "salt": 1 }, "unlock_id": "preserved_food", "requires_facility": "drying_rack", "requires_facility_name": "干し棚" },
+    { "id": "winter_clothes", "name": "冬服を1着作る", "kind": "material", "output_item": "winter_clothes", "output_amount": 1, "costs": { "cloth": 2, "rope": 1 }, "unlock_id": "winter_handwork" }
   ]
 }

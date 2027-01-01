@@ -183,9 +183,12 @@ func _run() -> void:
 	main.check_season_events()
 	_check(main.is_unlocked("summer_crops"),
 		"summer crops unlock on summer 1")
-	# Seasonal event fires once at 18:00.
+	# Seasonal event fires once at 18:00. The world seed is random,
+	# so mark any storm notice for that day as already announced;
+	# otherwise a storm on the festival day adds a second notice.
 	var before: int = main._notifications.count()
 	_set_day(main, 28 + 14, 1080)
+	main._world_extras["weather"]["storm_announced_day"] = 28 + 14
 	main.check_season_events()
 	main.check_season_events()
 	_check(main._notifications.count() == before + 1,

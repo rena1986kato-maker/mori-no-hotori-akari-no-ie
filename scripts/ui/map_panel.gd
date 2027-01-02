@@ -180,7 +180,7 @@ func is_visible() -> bool:
 ## areas only show their information.
 func select_field_area(node_id: String) -> bool:
 	var state := _state()
-	var node := _areas.node_by_id(state, node_id)
+	var node: Dictionary = _areas.node_by_id(state, node_id)
 	if node.is_empty():
 		return false
 	var node_state := str(node.get("state", ""))
@@ -233,10 +233,10 @@ func order_far_gather(node_id: String, item_id: String,
 				and str(existing.get("to", "")) == node_id \
 				and str(existing.get("item_id", "")) == item_id:
 			return false
-	var node := _areas.node_by_id(state, node_id)
+	var node: Dictionary = _areas.node_by_id(state, node_id)
 	var remaining := int(_areas.spot_for(node, item_id).get(
 		"remaining", 0))
-	var wanted := quantity if quantity > 0 \
+	var wanted: int = quantity if quantity > 0 \
 		else _areas.carry_capacity()
 	var planned := mini(wanted,
 		mini(_areas.carry_capacity(), remaining))
@@ -264,7 +264,7 @@ func order_far_gather(node_id: String, item_id: String,
 ## Missing preparation is shown but never blocks the order.
 func order_exploration(node_id: String) -> bool:
 	var state := _state()
-	var node := _areas.node_by_id(state, node_id)
+	var node: Dictionary = _areas.node_by_id(state, node_id)
 	if node.is_empty() or str(node.get("state", "")) != "visited":
 		return false
 	var kind_id := str(node.get("kind", ""))
@@ -274,7 +274,7 @@ func order_exploration(node_id: String) -> bool:
 		if str(existing.get("kind", "")) == "explore" \
 				and str(existing.get("to", "")) == node_id:
 			return false
-	var danger := _exploration.danger_for(kind_id)
+	var danger: int = _exploration.danger_for(kind_id)
 	_orders().append({"kind": "explore", "from": "base",
 		"to": node_id, "danger": danger,
 		"phase": "waiting", "remaining": 0, "deferred": false})
@@ -331,7 +331,7 @@ func queue_area_order(kind: String, from_id: String,
 	_orders().append({"kind": kind, "from": from_id,
 		"to": to_id, "phase": "waiting", "remaining": 0,
 		"deferred": false})
-	var target_name := _areas.display_name(state, to_id)
+	var target_name: String = _areas.display_name(state, to_id)
 	_status_label.text = _areas.message("survey_ordered",
 		"道標を調べる指示を予約した。") if kind == "survey" \
 		else _areas.message("visit_ordered",
@@ -352,8 +352,8 @@ func refresh() -> void:
 	for edge in state.get("edges", []):
 		if not edge is Array or edge.size() != 2:
 			continue
-		var a := _areas.node_by_id(state, str(edge[0]))
-		var b := _areas.node_by_id(state, str(edge[1]))
+		var a: Dictionary = _areas.node_by_id(state, str(edge[0]))
+		var b: Dictionary = _areas.node_by_id(state, str(edge[1]))
 		if a.is_empty() or b.is_empty():
 			continue
 		var line := Line2D.new()
@@ -397,12 +397,12 @@ func refresh() -> void:
 			str(action.get("to", ""))]
 		action_button.text = text
 		HudStyleScript.style_button(action_button)
-		action_button.pressed.connect(_queue_area_order.bind(kind,
+		action_button.pressed.connect(queue_area_order.bind(kind,
 			str(action.get("from", "")), str(action.get("to", ""))))
 		_map_actions_box.add_child(action_button)
 	# Far gathering from the selected visited field (U.2): one
 	# button per spot with stock left, danger noted in the text.
-	var selected_node := _areas.node_by_id(state, _selected_field())
+	var selected_node: Dictionary = _areas.node_by_id(state, _selected_field())
 	if not selected_node.is_empty() \
 			and _selected_field() != "base" \
 			and str(selected_node.get("state", "")) == "visited":

@@ -45,6 +45,8 @@ const GhostListTextScript = preload(
 	"res://scripts/ui/ghost_list_text.gd")
 const StatusTextScript = preload(
 	"res://scripts/ui/status_text.gd")
+const GoalHelpTextScript = preload(
+	"res://scripts/ui/goal_help_text.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -917,23 +919,24 @@ func _build_help_panel(canvas: CanvasLayer) -> void:
 	stack.add_theme_constant_override("separation", 6)
 	_help_panel.add_child(stack)
 	var heading := Label.new()
-	heading.text = "暮らしの手引き（H／Escで閉じる。時間は止まりません）"
+	heading.text = GoalHelpTextScript.help_heading()
 	_style_label(heading, 15, Color("f5d9a0"))
 	stack.add_child(heading)
 	for section in _goals.help_sections:
 		var title := Label.new()
-		title.text = "■ " + str(section.get("title", ""))
+		title.text = GoalHelpTextScript.help_section_title(
+			str(section.get("title", "")))
 		_style_label(title, 13, Color("f5d9a0"))
 		stack.add_child(title)
 		for line in section.get("lines", []):
 			var label := Label.new()
-			label.text = "　" + str(line)
+			label.text = GoalHelpTextScript.help_line(str(line))
 			label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			_style_label(label, 12)
 			stack.add_child(label)
 	_help_goal_toggle = CheckBox.new()
 	_help_goal_toggle.name = "GoalCardToggle"
-	_help_goal_toggle.text = "目標札を表示する"
+	_help_goal_toggle.text = GoalHelpTextScript.goal_toggle_text()
 	_help_goal_toggle.button_pressed = _goal_card.visible
 	_help_goal_toggle.toggled.connect(set_goal_card_visible)
 	stack.add_child(_help_goal_toggle)
@@ -979,15 +982,18 @@ func _refresh_goal_card(announce: bool) -> void:
 	var switched := index != _goal_index
 	_goal_index = index
 	if index >= _goals.goals.size():
-		_goal_label.text = "目標：%s" % _goals.all_done_text
+		_goal_label.text = GoalHelpTextScript.goal_done_text(
+			_goals.all_done_text)
 	else:
 		var goal: Dictionary = _goals.goals[index]
-		var parts: PackedStringArray = []
+		var rows: Array = []
 		var costs: Dictionary = _goals.costs_for(goal)
 		for item_id in costs:
-			parts.append("%s %d/%d" % [_goals.item_name(str(item_id)),
-				int(_inventory.get(str(item_id), 0)), int(costs[item_id])])
-		_goal_label.text = "目標：%s\n%s" % [goal.get("name", ""), "　".join(parts)]
+			rows.append({"name": _goals.item_name(str(item_id)),
+				"have": int(_inventory.get(str(item_id), 0)),
+				"need": int(costs[item_id])})
+		_goal_label.text = GoalHelpTextScript.goal_text(
+			str(goal.get("name", "")), rows)
 	# Sit below the instruction panel at the top-left (O.2); when that
 	# panel is hidden the card takes the corner itself.
 	var main_panel: Control = _hud_panels.get("main")

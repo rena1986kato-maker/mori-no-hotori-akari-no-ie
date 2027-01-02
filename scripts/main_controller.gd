@@ -37,6 +37,8 @@ const TravelerPanelTextScript = preload(
 	"res://scripts/ui/traveler_panel_text.gd")
 const RitaPanelTextScript = preload(
 	"res://scripts/ui/rita_panel_text.gd")
+const RitaTradePanelScript = preload(
+	"res://scripts/ui/rita_trade_panel.gd")
 const MapPanelTextScript = preload(
 	"res://scripts/ui/map_panel_text.gd")
 const OrderListTextScript = preload(
@@ -180,11 +182,10 @@ var _mira_cell: Vector2i = Vector2i(39, 75)
 var _rita = MerchantRitaSystemScript.new()
 var _rita_node: Node2D
 var _mini_rita_node: Node2D
-var _rita_panel: PanelContainer
-var _rita_panel_box: VBoxContainer
-var _rita_panel_text: String = ""
-var _rita_basket_buy: Dictionary = {}
-var _rita_basket_sell: Dictionary = {}
+# The trade panel (construction, basket, order buttons and the
+# confirm/deliver/decline processing) is one system in
+# scripts/ui/rita_trade_panel.gd; see _setup_rita_trade_panel.
+var _rita_trade = RitaTradePanelScript.new()
 var _rita_cell: Vector2i = Vector2i(39, 75)
 # Travelers (appendix L/T.4-T.5): state in
 # _world_extras["travelers"], thanks and letters in records.
@@ -682,7 +683,7 @@ func _build_hud() -> void:
 	mini_stack.add_child(_mini_container)
 	_build_notification_panel(canvas)
 	_build_mira_panel(canvas)
-	_build_rita_panel(canvas)
+	_setup_rita_trade_panel(canvas)
 	_build_traveler_panel(canvas)
 	_build_map_panel(canvas)
 	_build_immigrant_panel(canvas)
@@ -3914,8 +3915,7 @@ func check_rita_events() -> void:
 		state["stock_remaining"] = _rita.visit_stock(today,
 			int(state.get("orders_delivered", 0)), _yona_resident())
 		state["buyback_total_copper"] = 0
-		_rita_basket_buy = {}
-		_rita_basket_sell = {}
+		_rita_trade.clear_basket()
 		# Small order (T.3): present one per visit unless the
 		# previous one is still within its deadline (this visit).
 		var active_order: Dictionary = state.get("current_order", {})
@@ -3940,327 +3940,100 @@ func check_rita_events() -> void:
 			str(_rita.visit.get("notification_kind", "info")),
 			_rita.message("arrival_notice",
 				"リタが獣道の入口に荷車を置いた。"))
-	if not is_rita_present() and is_rita_panel_visible():
-		close_rita_panel()
-		_rita_basket_buy = {}
-		_rita_basket_sell = {}
+	if not is_rita_present() and _rita_trade.is_visible():
+		_rita_trade.close_panel()
+		_rita_trade.clear_basket()
 	_refresh_rita_presence()
-	if is_rita_panel_visible():
-		_refresh_rita_panel()
+	if _rita_trade.is_visible():
+		_rita_trade.refresh()
 
 
-func _build_rita_panel(canvas: CanvasLayer) -> void:
-	_rita_panel = PanelContainer.new()
-	_rita_panel.name = "RitaTradePanel"
-	_rita_panel.position = Vector2(420, 60)
-	_rita_panel.custom_minimum_size = Vector2(440, 600)
-	_rita_panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	_rita_panel.add_theme_stylebox_override("panel", _panel_style())
-	_rita_panel.visible = false
-	canvas.add_child(_rita_panel)
-	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(412, 572)
-	_rita_panel.add_child(scroll)
-	_rita_panel_box = VBoxContainer.new()
-	_rita_panel_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_rita_panel_box.add_theme_constant_override("separation", 6)
-	scroll.add_child(_rita_panel_box)
+## Rita's trade panel lives in scripts/ui/rita_trade_panel.gd
+## (large-unit controller split, 2027-01-02): construction,
+## refresh, basket and order buttons, and the confirm / deliver /
+## decline processing moved there as one system. The controller
+## passes its world state in as Callables and keeps only the
+## public entry points below, so call sites and tests are
+## unchanged.
+func _setup_rita_trade_panel(canvas: CanvasLayer) -> void:
+	_rita_trade.setup({
+		"rita": _rita,
+		"state": _rita_state,
+		"inventory": _inventory_ref,
+		"reserve": get_reserve_settings,
+		"money": get_money_copper,
+		"set_money": _set_money_copper,
+		"is_present": is_rita_present,
+		"notify": add_notification,
+		"autosave": autosave_now,
+		"inventory_changed": _refresh_inventory,
+		"set_status": _set_status_text,
+		"traveler_message": _travelers.message,
+		"reply_pending": _traveler_reply_pending,
+		"entrust_reply": entrust_letter_reply,
+	})
+	_rita_trade.build(canvas)
+
+
+func _inventory_ref() -> Dictionary:
+	return _inventory
+
+
+func _set_status_text(text: String) -> void:
+	_status_label.text = text
+
+
+func _traveler_reply_pending() -> bool:
+	return not str(_traveler_state().get(
+		"reply_pending_group_id", "")).is_empty()
 
 
 func open_rita_panel() -> void:
-	if not is_rita_present():
-		return
-	_refresh_rita_panel()
-	if is_instance_valid(_rita_panel):
-		_rita_panel.visible = true
+	_rita_trade.open_panel()
 
 
 func close_rita_panel() -> void:
-	if is_instance_valid(_rita_panel):
-		_rita_panel.visible = false
+	_rita_trade.close_panel()
 
 
 func is_rita_panel_visible() -> bool:
-	return is_instance_valid(_rita_panel) and _rita_panel.visible
+	return _rita_trade.is_visible()
 
 
 func rita_panel_text() -> String:
-	return _rita_panel_text
+	return _rita_trade.panel_text()
 
 
 func get_rita_basket() -> Dictionary:
-	return {
-		"buy": _rita_basket_buy.duplicate(true),
-		"sell": _rita_basket_sell.duplicate(true),
-	}
+	return _rita_trade.basket()
 
 
-## Set one basket row, clamped to the cart stock / sellable count
-## (reserve excluded). Zero removes the row.
 func set_rita_basket_buy(item_id: String, count: int) -> void:
-	var stock: Dictionary = _rita_state().get("stock_remaining", {})
-	var clamped := clampi(count, 0, int(stock.get(item_id, 0)))
-	if clamped <= 0:
-		_rita_basket_buy.erase(item_id)
-	else:
-		_rita_basket_buy[item_id] = clamped
-	_refresh_rita_panel()
+	_rita_trade.set_basket_buy(item_id, count)
 
 
 func set_rita_basket_sell(item_id: String, count: int) -> void:
-	var sellable := _rita.sellable_counts(_inventory,
-		get_reserve_settings())
-	var clamped := clampi(count, 0, int(sellable.get(item_id, 0)))
-	if clamped <= 0:
-		_rita_basket_sell.erase(item_id)
-	else:
-		_rita_basket_sell[item_id] = clamped
-	_refresh_rita_panel()
+	_rita_trade.set_basket_sell(item_id, count)
 
 
 func rita_basket_evaluation() -> Dictionary:
-	var state := _rita_state()
-	return _rita.evaluate_basket(_rita_basket_buy, _rita_basket_sell,
-		_inventory, get_reserve_settings(), get_money_copper(),
-		state.get("stock_remaining", {}),
-		int(state.get("buyback_total_copper", 0)))
+	return _rita_trade.basket_evaluation()
 
 
-## Confirm the basket as one atomic trade (T.2): inventory, money,
-## remaining stock, buyback total and trade count move together,
-## then autosave. Refused baskets change nothing.
 func confirm_rita_trade() -> bool:
-	if not is_rita_present():
-		return false
-	var evaluation := rita_basket_evaluation()
-	if not bool(evaluation.get("ok", false)):
-		_refresh_rita_panel()
-		return false
-	var state := _rita_state()
-	var stock: Dictionary = state.get("stock_remaining", {})
-	for item_id in _rita_basket_buy:
-		var count := int(_rita_basket_buy[item_id])
-		_inventory[str(item_id)] = int(
-			_inventory.get(str(item_id), 0)) + count
-		stock[str(item_id)] = maxi(
-			int(stock.get(str(item_id), 0)) - count, 0)
-	for item_id in _rita_basket_sell:
-		var count := int(_rita_basket_sell[item_id])
-		_inventory[str(item_id)] = maxi(
-			int(_inventory.get(str(item_id), 0)) - count, 0)
-	state["stock_remaining"] = stock
-	state["buyback_total_copper"] = int(
-		evaluation.get("buyback_after", 0))
-	state["trade_count"] = int(state.get("trade_count", 0)) + 1
-	_set_money_copper(int(evaluation.get("money_after", 0)))
-	_rita_basket_buy = {}
-	_rita_basket_sell = {}
-	add_notification("info", _rita.message("trade_done",
-		"リタと取引した。差額%d枚、所持金は銅貨%d枚。") % [
-		int(evaluation.get("diff", 0)), get_money_copper()])
-	_refresh_inventory()
-	_refresh_rita_panel()
-	autosave_now("rita_trade")
-	return true
+	return _rita_trade.confirm_trade()
 
 
 func get_rita_order() -> Dictionary:
-	return (_rita_state().get("current_order", {}) as Dictionary) \
-		.duplicate(true)
+	return _rita_trade.current_order()
 
 
-## Deliver the small order (T.3): paid at 1.5x the sell price,
-## outside the buyback cap; two deliveries bring iron ore from
-## summer (K.4). Reserve stock is never taken.
 func deliver_rita_order() -> bool:
-	if not is_rita_present():
-		return false
-	var state := _rita_state()
-	var order: Dictionary = state.get("current_order", {})
-	if order.is_empty():
-		return false
-	var item_id := str(order.get("item_id", ""))
-	var count := int(order.get("count", 0))
-	var sellable := _rita.sellable_counts(_inventory,
-		get_reserve_settings())
-	if int(sellable.get(item_id, 0)) < count:
-		_status_label.text = _rita.message("order_short",
-			"注文の品がまだ足りない。")
-		_refresh_rita_panel()
-		return false
-	_inventory[item_id] = maxi(
-		int(_inventory.get(item_id, 0)) - count, 0)
-	_set_money_copper(get_money_copper()
-		+ int(order.get("reward_copper", 0)))
-	state["orders_delivered"] = int(
-		state.get("orders_delivered", 0)) + 1
-	state["current_order"] = {}
-	add_notification("info", _rita.message("order_delivered",
-		"注文を納品した。銅貨%d枚を受け取った。")
-		% int(order.get("reward_copper", 0)))
-	_refresh_inventory()
-	_refresh_rita_panel()
-	autosave_now("rita_order")
-	return true
+	return _rita_trade.deliver_order()
 
 
-## Declining an order has no penalty; the same order may be
-## presented again on a later visit (T.3).
 func decline_rita_order() -> bool:
-	if not is_rita_present():
-		return false
-	var state := _rita_state()
-	if (state.get("current_order", {}) as Dictionary).is_empty():
-		return false
-	state["current_order"] = {}
-	add_notification("info", _rita.message("order_declined",
-		"注文を断った。不利益はない。"))
-	_refresh_rita_panel()
-	return true
-
-
-func _rita_panel_label(text: String, size: int = 13,
-		color: Color = Color("ece1c8")) -> Label:
-	return PanelWidgetsScript.add_label(_rita_panel_box, text, size, color)
-
-
-func _rita_basket_row(label_text: String, count: int,
-		on_minus: Callable, on_plus: Callable,
-		plus_disabled: bool) -> void:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 6)
-	var label := Label.new()
-	label.text = label_text
-	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_style_label(label, 13)
-	row.add_child(label)
-	var minus := Button.new()
-	minus.text = "−"
-	minus.disabled = count <= 0
-	_style_button(minus)
-	minus.pressed.connect(on_minus)
-	row.add_child(minus)
-	var count_label := Label.new()
-	count_label.text = str(count)
-	count_label.custom_minimum_size = Vector2(28, 0)
-	count_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_style_label(count_label, 14, Color("f5d9a0"))
-	row.add_child(count_label)
-	var plus := Button.new()
-	plus.text = "＋"
-	plus.disabled = plus_disabled
-	_style_button(plus)
-	plus.pressed.connect(on_plus)
-	row.add_child(plus)
-	_rita_panel_box.add_child(row)
-
-
-## Trade panel (T.2): buy rows with remaining stock, sell rows
-## (reserve excluded), basket totals and money after, in one view.
-## Lines, rows and button labels come from rita_panel_text.gd
-## (controller split step 9); this only resolves the Rita system
-## state and maps rows and buttons back to their Callables.
-func _refresh_rita_panel() -> void:
-	if not is_instance_valid(_rita_panel_box):
-		return
-	for child in _rita_panel_box.get_children():
-		_rita_panel_box.remove_child(child)
-		child.queue_free()
-	var state := _rita_state()
-	var stock: Dictionary = state.get("stock_remaining", {})
-	var order: Dictionary = state.get("current_order", {})
-	var order_item := str(order.get("item_id", ""))
-	var order_item_name := ""
-	var order_owned := 0
-	if not order.is_empty():
-		order_item_name = str(
-			_rita.sell_row(order_item).get("name", order_item))
-		order_owned = int(_rita.sellable_counts(_inventory,
-			get_reserve_settings()).get(order_item, 0))
-	var content := RitaPanelTextScript.panel_content(
-		_rita.message, _travelers.message, get_money_copper(),
-		order, order_item_name, order_owned,
-		not str(_traveler_state().get(
-			"reply_pending_group_id", "")).is_empty(),
-		_rita.buy_items, stock, _rita_basket_buy,
-		_rita.sell_items,
-		_rita.sellable_counts(_inventory,
-			get_reserve_settings()),
-		_rita_basket_sell, rita_basket_evaluation())
-	_rita_panel_label(str(content["title"]), 16, Color("f5d9a0"))
-	_rita_panel_label(str(content["greeting"]), 12,
-		Color("b8a888"))
-	_rita_panel_label(str(content["money_line"]), 14,
-		Color("f5d9a0"))
-	_rita_panel_label(str(content["order_title"]), 14,
-		Color("b8d9a0"))
-	var order_lines: Array = content["order_lines"]
-	for index in order_lines.size():
-		if order.is_empty():
-			_rita_panel_label(str(order_lines[index]), 12,
-				Color("b8a888"))
-		elif index == 0:
-			_rita_panel_label(str(order_lines[index]), 12)
-		else:
-			_rita_panel_label(str(order_lines[index]), 12,
-				Color("f5d9a0"))
-	for button in content["order_buttons"]:
-		var order_button := Button.new()
-		order_button.text = str(button["label"])
-		order_button.disabled = bool(button["disabled"])
-		_style_button(order_button)
-		if str(button["action"]) == "deliver":
-			order_button.pressed.connect(deliver_rita_order)
-		else:
-			order_button.pressed.connect(decline_rita_order)
-		_rita_panel_box.add_child(order_button)
-	if not str(content["reply_label"]).is_empty():
-		var reply := Button.new()
-		reply.text = str(content["reply_label"])
-		_style_button(reply)
-		reply.pressed.connect(entrust_letter_reply)
-		_rita_panel_box.add_child(reply)
-	_rita_panel_label(str(content["buy_title"]), 14,
-		Color("b8d9a0"))
-	for row in content["buy_rows"]:
-		var item_id := str(row["item_id"])
-		var count := int(row["count"])
-		_rita_basket_row(str(row["text"]), count,
-			set_rita_basket_buy.bind(item_id, count - 1),
-			set_rita_basket_buy.bind(item_id, count + 1),
-			bool(row["plus_disabled"]))
-	_rita_panel_label(str(content["sell_title"]), 14,
-		Color("b8d9a0"))
-	if not str(content["sell_none_line"]).is_empty():
-		_rita_panel_label(str(content["sell_none_line"]), 12,
-			Color("b8a888"))
-	for row in content["sell_rows"]:
-		var item_id := str(row["item_id"])
-		var count := int(row["count"])
-		_rita_basket_row(str(row["text"]), count,
-			set_rita_basket_sell.bind(item_id, count - 1),
-			set_rita_basket_sell.bind(item_id, count + 1),
-			bool(row["plus_disabled"]))
-	_rita_panel_label(str(content["basket_line"]), 14,
-		Color("f5d9a0"))
-	_rita_panel_label(str(content["after_line"]), 13)
-	if not str(content["reason_line"]).is_empty():
-		_rita_panel_label(str(content["reason_line"]), 12,
-			Color("f0c8a0"))
-	var confirm := Button.new()
-	confirm.text = str(content["confirm_label"])
-	confirm.disabled = bool(content["confirm_disabled"])
-	_style_button(confirm)
-	confirm.pressed.connect(confirm_rita_trade)
-	_rita_panel_box.add_child(confirm)
-	var close := Button.new()
-	close.text = str(content["close_label"])
-	_style_button(close)
-	close.pressed.connect(close_rita_panel)
-	_rita_panel_box.add_child(close)
-	var lines: Array[String] = []
-	lines.assign(content["lines"])
-	_rita_panel_text = "\n".join(lines)
+	return _rita_trade.decline_order()
 
 
 ## --- Travelers: visits, stays, thanks and letters (appendix L / T.4-T.5) ---
@@ -4723,7 +4496,7 @@ func entrust_letter_reply() -> bool:
 		_travelers.message("reply_done", "返事をリタに預けた。"))
 	add_notification("info", _travelers.message("reply_done",
 		"返事をリタに預けた。"))
-	_refresh_rita_panel()
+	_rita_trade.refresh()
 	return true
 
 
@@ -7309,9 +7082,8 @@ func apply_world(world: Dictionary) -> void:
 	_refresh_immigrant_presence()
 	_refresh_immigrant_panel()
 	_refresh_harvest_order_list()
-	_rita_basket_buy = {}
-	_rita_basket_sell = {}
-	close_rita_panel()
+	_rita_trade.clear_basket()
+	_rita_trade.close_panel()
 	_refresh_rita_presence()
 	_sync_reserve_ui()
 	_normalize_season_state_on_load(world)

@@ -50,6 +50,8 @@ const ResidentAutonomyScript = preload(
 const AreaOrdersScript = preload(
 	"res://scripts/systems/area_orders.gd")
 const HudScript = preload("res://scripts/ui/hud.gd")
+const SaveLoadScreenScript = preload(
+	"res://scripts/ui/save_load_screen.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -288,15 +290,42 @@ var _map_panel_text: String:
 	get:
 		return _map.panel_text()
 var _saves = SaveSystemScript.new()
-var _title_layer: CanvasLayer
-var _title_screen: Control
-var _game_started: bool = false
-var _play_seconds: float = 0.0
+# The title screen and save / load flow (appendix M): the
+# title layer, new game, slot save / load, autosave and the
+# world snapshot are one system in
+# scripts/ui/save_load_screen.gd; see _build_title_screen.
+# The state lives in the module; these properties keep
+# every existing call site and test unchanged.
+var _save_ui = SaveLoadScreenScript.new()
+var _title_layer: CanvasLayer:
+	get:
+		return _save_ui._title_layer
+var _title_screen: Control:
+	get:
+		return _save_ui._title_screen
+var _game_started: bool:
+	get:
+		return _save_ui._game_started
+	set(value):
+		_save_ui._game_started = value
+var _play_seconds: float:
+	get:
+		return _save_ui._play_seconds
+	set(value):
+		_save_ui._play_seconds = value
 var _saving_label: Label:
 	get:
 		return _hud._saving_label
-var _saving_label_remaining: float = 0.0
-var _loading: bool = false
+var _saving_label_remaining: float:
+	get:
+		return _save_ui._saving_label_remaining
+	set(value):
+		_save_ui._saving_label_remaining = value
+var _loading: bool:
+	get:
+		return _save_ui._loading
+	set(value):
+		_save_ui._loading = value
 # Compatibility for the code and tests that read these directly;
 # the state lives in the HUD module. Visibility and card
 # visibility are global settings (M.4), not part of a save slot.
@@ -351,19 +380,7 @@ var _work_minutes_carry: float = 0.0
 var _gather_carry: Dictionary = {}
 
 static func _default_world_extras() -> Dictionary:
-	return {
-		"weather": {"type": "clear"},
-		"reserve_settings": {},
-		"unlocks": {},
-		"immigrants": {},
-		"crops": {},
-		"money": {"copper": 30},
-		"merchant_rita": {"orders": [], "trade_count": 0},
-		"travelers": {},
-		"records": {"gallery": [], "today": []},
-		"raids": {},
-		"exploration": {},
-	}
+	return SaveLoadScreenScript.default_world_extras()
 
 func _ready() -> void:
 	_load_simulation_config()
@@ -2558,311 +2575,122 @@ func cancel_area_order(index: int) -> bool:
 # picker. Sections whose systems arrive in later stages ride along in
 # _world_extras unchanged.
 
+# --- Title screen and save / load (appendix M) ---
+# The title screen, new game, slot save / load, autosave
+# and the world snapshot are one system in
+# scripts/ui/save_load_screen.gd (large-unit controller
+# split, 2027-01-02). The controller passes its world
+# state in as Callables and keeps only the entry points
+# below, so call sites and tests are unchanged.
 func _build_title_screen() -> void:
-	_title_layer = CanvasLayer.new()
-	_title_layer.name = "TitleLayer"
-	_title_layer.layer = 10
-	add_child(_title_layer)
-	_title_screen = TitleScreenScript.new()
-	_title_screen.name = "TitleScreen"
-	_title_layer.add_child(_title_screen)
-	_title_screen.new_game_requested.connect(start_new_game)
-	_title_screen.load_requested.connect(load_from_slot)
-	_title_screen.save_requested.connect(save_to_slot)
-	_title_screen.closed.connect(_close_save_picker)
-	_title_screen.setup(_saves)
-	# Game time does not advance on the title screen (M.1).
-	_clock.paused = true
-	settler.movement_paused = true
+	_save_ui.setup({
+		"host": self,
+		"area_view": area_view,
+		"settler": settler,
+		"mini_area": _mini_area,
+		"clock": _clock,
+		"needs": _needs,
+		"saves": _saves,
+		"areas": _areas,
+		"seasons": _seasons,
+		"immigrants": _immigrants,
+		"hud": _hud,
+		"order_panel": _order_panel,
+		"construction_ui": _construction_ui,
+		"resident_autonomy": _resident_autonomy,
+		"rita_trade": _rita_trade,
+		"immigrant_ui": _immigrant_ui,
+		"inventory": _inventory,
+		"harvest_orders": _harvest_orders,
+		"get_world_extras": func() -> Dictionary:
+			return _world_extras,
+		"set_world_extras": func(value: Dictionary) -> void:
+			_world_extras = value,
+		"set_area_graph": func(value: Dictionary) -> void:
+			_area_graph = value,
+		"get_main_focus": func() -> String:
+			return _main_focus,
+		"set_main_focus": func(value: String) -> void:
+			_main_focus = value,
+		"get_mini_focus": func() -> String:
+			return _mini_focus,
+		"set_mini_focus": func(value: String) -> void:
+			_mini_focus = value,
+		"get_pending_resource_id": func() -> String:
+			return _pending_resource_id,
+		"set_pending_resource_id": func(value: String) -> void:
+			_pending_resource_id = value,
+		"set_status_text": _set_status_text,
+		"_refresh_map_panel": _refresh_map_panel,
+		"_update_mini_title": _update_mini_title,
+		"_refresh_mira_presence": _refresh_mira_presence,
+		"_refresh_mira_panel": _refresh_mira_panel,
+		"_refresh_immigrant_presence": _refresh_immigrant_presence,
+		"check_season_events": check_season_events,
+		"check_raid_events": check_raid_events,
+		"check_mira_events": check_mira_events,
+		"check_rita_events": check_rita_events,
+		"check_traveler_events": check_traveler_events,
+		"_dispatch_mira_action": _dispatch_mira_action,
+		"_refresh_inventory": _refresh_inventory,
+		"_update_clock_display": _update_clock_display,
+		"_update_needs_display": _update_needs_display,
+		"add_notification": add_notification,
+		"_mira_state": _mira_state,
+		"_immigrant_state": _immigrant_state,
+		"_rita_state": _rita_state,
+		"_raid_state": _raid_state,
+		"_exploration_state": _exploration_state,
+		"get_harvest_order_snapshots": get_harvest_order_snapshots,
+		"_area_state": _area_state,
+		"get_selected_field": get_selected_field,
+		"_area_orders": _area_orders,
+		"_immigrant_entry": _immigrant_entry,
+		"_sync_immigrant_slots": _sync_immigrant_slots,
+		"_refresh_rita_presence": _refresh_rita_presence,
+		"_normalize_season_state_on_load": _normalize_season_state_on_load,
+		"_update_camera_targets": _update_camera_targets,
+		"_update_daylight": _update_daylight,
+		"_stove_present": _stove_present,
+	})
+	_save_ui._build_title_screen()
+
 
 func is_title_visible() -> bool:
-	return is_instance_valid(_title_layer) and _title_layer.visible
+	return _save_ui.is_title_visible()
+
 
 func start_new_game() -> void:
-	_area_graph = _areas.generate(randi())
-	# Fresh world seed for deterministic weather; unlocks reset
-	# (V.1). The first 14 days stay storm-free so the opening
-	# goals are never stalled by weather.
-	var world_seed := randi()
-	for attempt in range(100):
-		var calm := true
-		for day in range(14):
-			if _seasons.weather_for_day(world_seed, day) == "storm":
-				calm = false
-				break
-		if calm:
-			break
-		world_seed = randi()
-	_world_extras["weather"] = {"seed": world_seed, "type": "clear",
-		"day": -1, "announced_season_day": -1,
-		"announced_event_day": -1, "storm_announced_day": -1}
-	_world_extras["unlocks"] = {}
-	_world_extras["raids"] = {}
-	_world_extras["exploration"] = {}
-	_refresh_map_panel()
-	_update_mini_title()
-	_game_started = true
-	_play_seconds = 0.0
-	_title_layer.visible = false
-	_clock.paused = false
-	settler.movement_paused = false
-	# Autosave right after a new game starts (M.3).
-	_goal_index = -1
-	_refresh_goal_card(false)
-	if _goal_index >= 0 and _goal_index < _goals.goals.size():
-		_show_goal_bubble(_goal_index)
-	autosave_now("new_game_start")
-	_refresh_mira_presence()
-	_refresh_mira_panel()
-	_refresh_immigrant_presence()
-	check_season_events()
-	check_raid_events()
-	check_mira_events()
-	check_rita_events()
-	check_traveler_events()
-	_status_label.text = "森のほとりに着いた。素材をクリックして採取を指示しよう。"
-	_update_clock_display()
+	_save_ui.start_new_game()
+
 
 func load_from_slot(slot_id: String) -> bool:
-	var result: Dictionary = _saves.load_game(slot_id)
-	if not bool(result.get("ok", false)):
-		var message := "そのスロットは読み込めませんでした。データはそのまま残しています。"
-		if str(result.get("error", "")) == "unsupported_version":
-			message = "そのスロットは新しい形式（v%d）で、この版では読み込めません。データはそのまま残しています。" % int(result.get("schema_version", 0))
-		elif bool(result.get("backup_available", false)):
-			message += "「前の保存に戻す」でバックアップから戻せます。"
-		_title_screen.set_message(message)
-		_title_screen.show_slot_picker("load")
-		return false
-	_loading = true
-	apply_world(result.get("world", {}))
-	_loading = false
-	_play_seconds = float(result.get("meta", {}).get("play_seconds", 0))
-	_game_started = true
-	_title_layer.visible = false
-	_clock.paused = false
-	settler.movement_paused = false
-	_goal_index = -1
-	_refresh_goal_card(false)
-	# Appearance / replenishment that fell due while away, and a
-	# queued Mira order resumes walking (S.1/S.5).
-	check_season_events()
-	check_raid_events()
-	check_mira_events()
-	check_rita_events()
-	check_traveler_events()
-	_dispatch_mira_action()
-	_status_label.text = "ロードした。続きをどうぞ。"
-	_refresh_inventory()
-	_order_panel.refresh_list()
-	_update_clock_display()
-	_update_needs_display()
-	return true
+	return _save_ui.load_from_slot(slot_id)
+
 
 func save_to_slot(slot_id: String) -> bool:
-	if _loading:
-		return false
-	var result: Dictionary = _saves.save_game(slot_id, snapshot_world(),
-		{"play_seconds": int(_play_seconds)})
-	if bool(result.get("ok", false)):
-		_show_saving_indicator()
-		_close_save_picker()
-		_status_label.text = "セーブした。"
-		add_notification("info", "セーブした。")
-		return true
-	_title_screen.set_message("セーブできませんでした。")
-	return false
+	return _save_ui.save_to_slot(slot_id)
 
-## Autosave (appendix M.3): morning 6:00, important events (immigrant
-## move-in, raid end, unlocks - wired as those systems land), and right
-## after a new game starts. Never starts while loading (M.3 exception).
-func autosave_now(_trigger: String) -> bool:
-	if _loading or not _game_started:
-		return false
-	var result: Dictionary = _saves.save_game(SaveSystemScript.AUTOSAVE_SLOT,
-		snapshot_world(), {"play_seconds": int(_play_seconds)})
-	if bool(result.get("ok", false)):
-		_show_saving_indicator()
-		return true
-	return false
+
+func autosave_now(trigger: String) -> bool:
+	return _save_ui.autosave_now(trigger)
+
 
 func _show_saving_indicator() -> void:
-	# Small "保存中…" in the corner; play is not stopped (M.3).
-	if is_instance_valid(_saving_label):
-		_saving_label.visible = true
-	_saving_label_remaining = 1.2
+	_save_ui._show_saving_indicator()
+
 
 func _on_save_pressed() -> void:
-	if not _game_started:
-		return
-	_clock.paused = true
-	settler.movement_paused = true
-	_title_layer.visible = true
-	_title_screen.set_message("")
-	_title_screen.show_slot_picker("save")
+	_save_ui._on_save_pressed()
+
 
 func _close_save_picker() -> void:
-	_title_layer.visible = false
-	if _game_started:
-		_clock.paused = false
-		settler.movement_paused = false
-		_update_clock_display()
+	_save_ui._close_save_picker()
 
-## Every world key from data/save_format.json (appendix M.4). Sections
-## whose systems are not built yet are carried in _world_extras.
+
 func snapshot_world() -> Dictionary:
-	var gard := {
-		"id": "gard",
-		"x": settler.position.x,
-		"y": settler.position.y,
-	}
-	gard.merge(_needs.get_state())
-	_resident_autonomy.snapshot_into(gard)
-	var world := {
-		"clock": {
-			"year": _clock.year,
-			"season_index": _clock.season_index,
-			"day_of_season": _clock.day_of_season,
-			"minute_of_day": _clock.minute_of_day,
-			"total_day_index": _clock.total_day_index,
-		},
-		"residents": [gard],
-		"buildings": area_view.get_building_snapshot(),
-		"furniture": area_view.get_object_snapshot(),
-		"construction": _construction_ui.snapshot(),
-		"inventory": _inventory.duplicate(true),
-		"work_orders": {
-			"harvest_orders": get_harvest_order_snapshots(),
-			"next_harvest_order_id": _order_panel.next_order_id(),
-			"pending_resource_id": _pending_resource_id,
-		},
-		"areas": {
-			"resources": area_view.get_resource_snapshot(),
-			"main_focus": _main_focus,
-			"mini_focus": _mini_focus,
-			"graph": _area_state().duplicate(true),
-			"selected_field": get_selected_field(),
-			"visited": _areas.ids_in_state(_area_state(), "visited"),
-			"known": _areas.ids_in_state(_area_state(), "known"),
-		},
-	}
-	_mira_state()
-	_immigrant_state()
-	_rita_state()
-	_raid_state()
-	_exploration_state()
-	for key in _world_extras:
-		world[key] = _world_extras[key].duplicate(true) \
-			if _world_extras[key] is Dictionary or _world_extras[key] is Array \
-			else _world_extras[key]
-	return world
+	return _save_ui.snapshot_world()
+
 
 func apply_world(world: Dictionary) -> void:
-	var clock: Dictionary = world.get("clock", {})
-	_clock.year = int(clock.get("year", 1))
-	_clock.season_index = clampi(int(clock.get("season_index", 0)), 0, 3)
-	_clock.day_of_season = int(clock.get("day_of_season", 1))
-	_clock.minute_of_day = clampi(int(clock.get("minute_of_day", 360)), 0, 1439)
-	_clock.total_day_index = int(clock.get("total_day_index", 0))
-	var inventory: Dictionary = world.get("inventory", {})
-	for item_id in _inventory:
-		_inventory[item_id] = int(inventory.get(item_id, 0))
-	# Later-stage sections: keep whatever the save carries, default the rest.
-	_world_extras = _default_world_extras()
-	for key in _world_extras:
-		if world.has(key):
-			_world_extras[key] = world[key].duplicate(true) \
-				if world[key] is Dictionary or world[key] is Array else world[key]
-	# Buildings, placed objects and resource amounts (M.4). Older saves
-	# without these keys keep the current area as-is.
-	var areas: Dictionary = world.get("areas", {}) if world.get("areas") is Dictionary else {}
-	if world.has("buildings") or world.has("furniture") or areas.has("resources"):
-		area_view.apply_state_snapshot(
-			world.get("buildings", []), world.get("furniture", []),
-			areas.get("resources", []))
-		if is_instance_valid(_mini_area):
-			_mini_area.sync_state_from(area_view)
-	# Area graph (U.4): old saves without it read as the initial
-	# world; a walk in progress resumes as a queued order.
-	_area_graph = _areas.normalize_state(areas.get("graph", {}))
-	for area_order in _area_orders():
-		if str(area_order.get("phase", "")) == "walking":
-			area_order["phase"] = "waiting"
-	_refresh_map_panel()
-	_update_mini_title()
-	if str(areas.get("main_focus", "")) in ["base", "field"] \
-			and str(areas.get("mini_focus", "")) in ["base", "field"]:
-		_main_focus = str(areas["main_focus"])
-		_mini_focus = str(areas["mini_focus"])
-		_update_mini_title()
-	var construction: Dictionary = world.get("construction", {}) \
-		if world.get("construction") is Dictionary else {}
-	_construction_ui.restore(construction)
-	var orders: Dictionary = world.get("work_orders", {}) \
-		if world.get("work_orders") is Dictionary else {}
-	_harvest_orders.clear()
-	for entry in orders.get("harvest_orders", []):
-		if entry is Dictionary:
-			var order: Dictionary = entry.duplicate(true)
-			for key in ["id", "quantity", "collected"]:
-				order[key] = int(order.get(key, 0))
-			if not order.has("kind"):
-				order["kind"] = "normal"
-			order["urgent"] = bool(order.get("urgent", false))
-			_harvest_orders.append(order)
-	_order_panel.set_next_order_id(int(orders.get(
-		"next_harvest_order_id", _harvest_orders.size() + 1)))
-	_pending_resource_id = str(orders.get("pending_resource_id", ""))
-	_order_panel.clear_notice()
-	var residents: Array = world.get("residents", [])
-	settler.stop_moving()
-	if not residents.is_empty() and residents[0] is Dictionary:
-		var gard: Dictionary = residents[0]
-		if gard.has("x") and gard.has("y"):
-			settler.position = Vector2(float(gard["x"]), float(gard["y"]))
-		if gard.has("meal_marks") or gard.has("sleeping"):
-			_needs.apply_state(gard)
-		else:
-			# Saves from before the full state: stats only, wake up.
-			_needs.fullness = float(gard.get("fullness", _needs.fullness))
-			_needs.energy = float(gard.get("energy", _needs.energy))
-			_needs.body_temperature = float(gard.get("body_temperature", _needs.body_temperature))
-			_needs.wake_up()
-	settler.set_sleeping(_needs.sleeping)
-	_resident_autonomy.restore_from(residents)
-	# Mira scenario (S.5): old saves without immigrants read as
-	# not_appeared; a walk in progress resumes as a queued order.
-	var mira_state := _mira_state()
-	if str(mira_state.get("pending_phase", "")) == "walking":
-		mira_state["pending_phase"] = "waiting"
-	if int(mira_state.get("stove_completed_day", -1)) < 0 \
-			and str(mira_state.get("state", "")) == "not_appeared" \
-			and _stove_present():
-		# Stove built before this state was recorded (old save):
-		# treat it as finished before today, so she appears at
-		# the next 9:00 at the latest.
-		mira_state["stove_completed_day"] = _clock.total_day_index - 1
-	if str(mira_state.get("state", "")) == "request" \
-			and int(mira_state.get("last_nail_check_day", -1)) < 0:
-		mira_state["last_nail_check_day"] = _clock.total_day_index
-	_refresh_mira_presence()
-	_refresh_mira_panel()
-	# Candidate system (U.4): a walk in progress resumes queued;
-	# stay / resident figures are redrawn from the loaded state.
-	for candidate_id in _immigrants.candidate_ids():
-		var entry := _immigrant_entry(candidate_id)
-		if str(entry.get("pending_phase", "")) == "walking":
-			entry["pending_phase"] = "waiting"
-	_sync_immigrant_slots()
-	_refresh_immigrant_presence()
-	_immigrant_ui.refresh()
-	_order_panel.refresh_list()
-	_rita_trade.clear_basket()
-	_rita_trade.close_panel()
-	_refresh_rita_presence()
-	_resident_autonomy.sync_reserve_ui()
-	_normalize_season_state_on_load(world)
-	_construction_ui.refresh_recipe_buttons()
-	_update_camera_targets()
-	_update_daylight()
-	_update_clock_display()
+	_save_ui.apply_world(world)

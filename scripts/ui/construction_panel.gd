@@ -206,7 +206,7 @@ func on_recipe_pressed(recipe_id: String) -> void:
 	if str(recipe.get("kind", "")) == "material":
 		var result: Dictionary = _crafting.craft_material(recipe_id, _inventory())
 		if result.is_empty():
-			_notify_recipe_shortage(recipe_id)
+			notify_recipe_shortage(recipe_id)
 			return
 		_refresh_inventory_ui()
 		_status_label.text = "%sを作った。" % recipe.get("name", "中間材")
@@ -219,7 +219,7 @@ func on_recipe_pressed(recipe_id: String) -> void:
 	if not _crafting.can_afford(recipe_id, _inventory()):
 		# Shortage notice with gathering buttons (P.3), but the
 		# blueprint can still be placed and will wait (Q.1).
-		_notify_recipe_shortage(recipe_id)
+		notify_recipe_shortage(recipe_id)
 		_status_label.text = "材料が足りなくても設計図を置ける。置きたい場所をクリックする。Escで取り消せる。"
 	else:
 		_status_label.text = "緑の場所に設計図を置ける。置きたい場所をクリックする。Escで取り消せる。"
@@ -231,7 +231,7 @@ func _missing_text(recipe_id: String) -> String:
 
 ## Shortage notice with a "採取指示を出す" button per missing material
 ## (appendix P.3). Planks are gathered as wood (plank = wood x1).
-func _notify_recipe_shortage(recipe_id: String) -> void:
+func notify_recipe_shortage(recipe_id: String) -> void:
 	_status_label.text = _missing_text(recipe_id)
 	var actions: Array = []
 	for item_id in _crafting.missing_materials(recipe_id, _inventory()):
@@ -757,6 +757,14 @@ func complete_pending_placement() -> void:
 
 func selected_recipe_id() -> String:
 	return _selected_recipe_id
+
+
+func set_selected_recipe_id(recipe_id: String) -> void:
+	_selected_recipe_id = recipe_id
+
+
+func pending_placement_recipe_id() -> String:
+	return _pending_placement_recipe_id
 
 
 func selected_ghost_id() -> String:

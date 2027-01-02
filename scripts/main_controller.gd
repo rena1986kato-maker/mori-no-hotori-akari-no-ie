@@ -130,6 +130,16 @@ var _order_panel = OrderPanelScript.new()
 # stays here and is passed in.
 var _construction = ConstructionSystemScript.new()
 var _construction_ui = ConstructionPanelScript.new()
+# Compatibility for tests that read / clear the selection and
+# the pending placement directly; the state lives in the module.
+var _selected_recipe_id: String:
+	get:
+		return _construction_ui.selected_recipe_id()
+	set(value):
+		_construction_ui.set_selected_recipe_id(value)
+var _pending_placement_recipe_id: String:
+	get:
+		return _construction_ui.pending_placement_recipe_id()
 var _crafting = CraftingSystem.new()
 var _clock = WorldClockScript.new()
 var _needs = NeedSimulationScript.new()
@@ -4557,6 +4567,14 @@ func begin_move_object(object_id: String) -> bool:
 
 func advance_construction(minutes: int) -> void:
 	_construction_ui.advance(minutes)
+
+
+func _handle_move_click(local_click: Vector2) -> void:
+	_construction_ui.handle_move_click(local_click)
+
+
+func _notify_recipe_shortage(recipe_id: String) -> void:
+	_construction_ui.notify_recipe_shortage(recipe_id)
 
 
 func _resume_pending_instruction() -> void:

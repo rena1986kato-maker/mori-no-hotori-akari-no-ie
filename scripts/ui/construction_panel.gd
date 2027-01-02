@@ -815,7 +815,7 @@ func select_object(clicked_object: Dictionary,
 	_selected_ghost_id = ""
 	_demolish_confirm_id = ""
 	if announce:
-		var movable := _construction.is_movable(
+		var movable: bool = _construction.is_movable(
 			str(clicked_object.get("kind", "")))
 		_status_label.text = _construction.message(
 			"object_selected" if movable \

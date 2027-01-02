@@ -141,3 +141,11 @@ tree_green、tree_pine、tree_autumn（紅葉）、tree_sakura、tree_snow（雪
 
 ### まだ不足するもの
 旅人6組、布の反物、鉄インゴット、古い釘、魔物の素材（毛皮・牙）、土芋、あかね根、種袋（確定品）、砂糖、保存食、犬・猫そのもの、良質な木材（区別用）、シームレスな地面タイル。
+
+## 人物イラスト3枚（2027-01-02 18:49 JST受領、portraits/）
+
+水彩風の上半身イラスト。ギャラリー用の人物イラストとして保管し、表示への組み込みはギャラリー画面の実装時に行う。背景は水彩紙の地色のため透過していない。各1024×1024 PNG。
+
+- `portraits/gard_portrait.png`: ガルド（斧と薪）
+- `portraits/mira_portrait.png`: ミラ（曲がった釘と槌）
+- `portraits/rita_portrait.png`: リタ（籠と包み）

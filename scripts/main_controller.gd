@@ -39,8 +39,8 @@ const RitaPanelTextScript = preload(
 	"res://scripts/ui/rita_panel_text.gd")
 const RitaTradePanelScript = preload(
 	"res://scripts/ui/rita_trade_panel.gd")
-const MapPanelTextScript = preload(
-	"res://scripts/ui/map_panel_text.gd")
+const MapPanelScript = preload(
+	"res://scripts/ui/map_panel.gd")
 const OrderListTextScript = preload(
 	"res://scripts/ui/order_list_text.gd")
 const GhostListTextScript = preload(
@@ -214,11 +214,13 @@ var _immigrant_panel_box: VBoxContainer
 var _immigrant_panel_text: String = ""
 var _immigrant_panel_house: String = ""
 var _area_graph: Dictionary = {}
-var _map_panel: PanelContainer
-var _map_area: Control
-var _map_info_label: Label
-var _map_actions_box: VBoxContainer
-var _map_panel_text: String = ""
+# The map panel (construction, refresh, field selection and the
+# receiving side of area orders) is one system in
+# scripts/ui/map_panel.gd; see _setup_map_panel.
+var _map = MapPanelScript.new()
+var _map_panel_text: String:
+	get:
+		return _map.panel_text()
 var _saves = SaveSystemScript.new()
 var _title_layer: CanvasLayer
 var _title_screen: Control
@@ -685,7 +687,7 @@ func _build_hud() -> void:
 	_build_mira_panel(canvas)
 	_setup_rita_trade_panel(canvas)
 	_build_traveler_panel(canvas)
-	_build_map_panel(canvas)
+	_setup_map_panel(canvas)
 	_build_immigrant_panel(canvas)
 	_build_defense_panel(canvas)
 	_build_hud_toolbar(canvas)
@@ -1673,7 +1675,6 @@ func _refresh_defense_panel() -> void:
 	_style_button(close_button)
 	close_button.pressed.connect(close_defense_panel)
 	_defense_panel_box.add_child(close_button)
-
 
 
 ## Outdoor work minutes after weather / darkness scaling, with a
@@ -5961,8 +5962,6 @@ func _refresh_inventory() -> void:
 	_refresh_immigrant_panel()
 
 
-
-
 # --- Areas, signposts, map and mini window (appendix G/U) ---
 # Graph generation and states, "道を調べる" / "行ってみる" as
 # queued instructions, the node-diagram map, selecting the field
@@ -6015,92 +6014,6 @@ func _area_order_walking() -> bool:
 		and str(orders[0].get("phase", "")) == "walking"
 
 
-## Map click on a visited area selects it as the field shown in the
-## mini window (U.2); clicking base swaps main/mini back, known
-## areas only show their information.
-func select_field_area(node_id: String) -> bool:
-	var state := _area_state()
-	var node := _areas.node_by_id(state, node_id)
-	if node.is_empty():
-		return false
-	var node_state := str(node.get("state", ""))
-	if node_id == "base":
-		if _main_focus != "base":
-			swap_views()
-		_status_label.text = _areas.message("selected",
-			"選んだフィールド：%s") % "拠点"
-		return true
-	if node_state == "visited":
-		state["selected_field"] = node_id
-		_status_label.text = _areas.message("selected",
-			"選んだフィールド：%s") % _areas.display_name(state, node_id)
-		_update_mini_title()
-		_update_clock_display()
-		_refresh_map_panel()
-		return true
-	if node_state == "known":
-		_status_label.text = _areas.message("known_info",
-			"%s（%s）主な素材：%s。行ってみると訪問済みになる。") % [
-			_areas.kind_name(str(node.get("kind", ""))),
-			str(_areas.kinds.get(str(node.get("kind", "")),
-				{}).get("category", "")),
-			_areas.kind_materials_text(str(node.get("kind", "")))]
-		_refresh_map_panel()
-		return false
-	_status_label.text = _areas.message("unknown_name", "？")
-	_refresh_map_panel()
-	return false
-
-
-func order_survey(from_id: String, to_id: String) -> bool:
-	return _queue_area_order("survey", from_id, to_id)
-
-
-func order_visit(from_id: String, to_id: String) -> bool:
-	return _queue_area_order("visit", from_id, to_id)
-
-
-## Far gathering (U.2/G.3): queue a trip to a visited area's
-## gathering spot, bringing back at most the carry capacity.
-## The order list shows the material and area name.
-func order_far_gather(node_id: String, item_id: String,
-		quantity: int = 0) -> bool:
-	var state := _area_state()
-	if not _areas.can_far_gather(state, node_id, item_id):
-		return false
-	for existing in _area_orders():
-		if str(existing.get("kind", "")) == "gather" \
-				and str(existing.get("to", "")) == node_id \
-				and str(existing.get("item_id", "")) == item_id:
-			return false
-	var node := _areas.node_by_id(state, node_id)
-	var remaining := int(_areas.spot_for(node, item_id).get(
-		"remaining", 0))
-	var wanted := quantity if quantity > 0 \
-		else _areas.carry_capacity()
-	var planned := mini(wanted,
-		mini(_areas.carry_capacity(), remaining))
-	_area_orders().append({"kind": "gather", "from": "base",
-		"to": node_id, "item_id": item_id, "quantity": planned,
-		"phase": "waiting", "remaining": 0, "deferred": false})
-	_status_label.text = _areas.message("far_gather_ordered",
-		"%sへ%sを採りに行く指示を予約した（最大%d個）。") % [
-		_areas.display_name(state, node_id),
-		_areas.item_name(item_id), planned]
-	if _areas.is_danger_kind(str(node.get("kind", ""))):
-		_status_label.text += _areas.message(
-			"far_gather_danger_light", "松明を持って行く。") \
-			if int(_inventory.get("torch", 0)) > 0 \
-			else _areas.message("far_gather_danger_no_light",
-				"灯りがないため、危険エリアでは採取がゆっくりになる。")
-	add_notification("info", _status_label.text)
-	_refresh_map_panel()
-	_refresh_harvest_order_list()
-	_dispatch_area_order()
-	return true
-
-
-
 ## Exploration state, normalized in place. Old saves without the
 ## section read as no trips yet (V.5).
 func _exploration_state() -> Dictionary:
@@ -6130,87 +6043,6 @@ func exploration_preparation(kind_id: String) -> Dictionary:
 			- int(reserve.get(item_id, 0)), 0)
 	return _exploration.preparation(kind_id, available,
 		_object_kind_count("ward_lamp"))
-
-
-## Queue an exploration trip to a visited danger area (V.4).
-## Missing preparation is shown but never blocks the order.
-func order_exploration(node_id: String) -> bool:
-	var state := _area_state()
-	var node := _areas.node_by_id(state, node_id)
-	if node.is_empty() or str(node.get("state", "")) != "visited":
-		return false
-	var kind_id := str(node.get("kind", ""))
-	if not _exploration.is_explorable(kind_id):
-		return false
-	for existing in _area_orders():
-		if str(existing.get("kind", "")) == "explore" \
-				and str(existing.get("to", "")) == node_id:
-			return false
-	var danger := _exploration.danger_for(kind_id)
-	_area_orders().append({"kind": "explore", "from": "base",
-		"to": node_id, "danger": danger,
-		"phase": "waiting", "remaining": 0, "deferred": false})
-	var prep := exploration_preparation(kind_id)
-	_status_label.text = _exploration.message("ordered",
-		"%sへの探索指示を予約した（危険度%d）。") % [
-		_areas.display_name(state, node_id), danger]
-	_status_label.text += _exploration.message("prep_missing",
-		"足りない備え：%s。") % _exploration.missing_text(prep) \
-		if not (prep.get("missing", []) as Array).is_empty() \
-		else _exploration.message("prep_ready", "準備を確認した。")
-	add_notification("info", _status_label.text)
-	_refresh_map_panel()
-	_refresh_harvest_order_list()
-	_dispatch_area_order()
-	return true
-
-
-## Cancel a queued far-gather order by its index in the area
-## order queue (the instruction list's 取消 button).
-func cancel_area_order(index: int) -> bool:
-	var orders := _area_orders()
-	if index < 0 or index >= orders.size():
-		return false
-	var was_active := index == 0 \
-		and str(orders[0].get("phase", "")) in ["walking", "working"]
-	var cancelled_kind := str(orders[index].get("kind", ""))
-	orders.remove_at(index)
-	if was_active:
-		settler.stop_moving()
-	_status_label.text = _exploration.message("cancelled",
-		"探索の指示を取り消した。") \
-		if cancelled_kind == "explore" \
-		else _areas.message("order_cancelled",
-			"指示を取り消した。")
-	_refresh_map_panel()
-	_refresh_harvest_order_list()
-	if not _harvest_orders.is_empty():
-		_dispatch_current_harvest_order()
-	else:
-		_dispatch_area_order()
-	return true
-
-
-func _queue_area_order(kind: String, from_id: String,
-		to_id: String) -> bool:
-	var state := _area_state()
-	if not _areas.can_order(state, kind, from_id, to_id):
-		return false
-	for existing in _area_orders():
-		if str(existing.get("kind", "")) == kind \
-				and str(existing.get("to", "")) == to_id:
-			return false
-	_area_orders().append({"kind": kind, "from": from_id,
-		"to": to_id, "phase": "waiting", "remaining": 0,
-		"deferred": false})
-	var target_name := _areas.display_name(state, to_id)
-	_status_label.text = _areas.message("survey_ordered",
-		"道標を調べる指示を予約した。") if kind == "survey" \
-		else _areas.message("visit_ordered",
-			"%sへ行ってみる指示を予約した。") % target_name
-	_refresh_map_panel()
-	_dispatch_area_order()
-	return true
 
 
 ## Items this far-gather trip will actually bring back: the
@@ -6461,7 +6293,6 @@ func advance_area_orders(minutes: int) -> bool:
 	return true
 
 
-
 ## Exploration return (V.4): discoveries into the inventory, a
 ## record and a new gathering spot the first time a place is
 ## explored deep, the trip in the saved log, and a report.
@@ -6528,194 +6359,90 @@ func _complete_exploration(order: Dictionary, node: Dictionary,
 	autosave_now("exploration_return")
 
 
-func _build_map_panel(canvas: CanvasLayer) -> void:
-	_map_panel = PanelContainer.new()
-	_map_panel.name = "MapPanel"
-	_map_panel.position = Vector2(320, 80)
-	_map_panel.custom_minimum_size = Vector2(640, 0)
-	_map_panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	_map_panel.add_theme_stylebox_override("panel", _panel_style())
-	_map_panel.visible = false
-	canvas.add_child(_map_panel)
-	var stack := VBoxContainer.new()
-	stack.add_theme_constant_override("separation", 6)
-	_map_panel.add_child(stack)
-	var title := Label.new()
-	title.text = _areas.message("map_title", "地図")
-	_style_label(title, 16, Color("f5d9a0"))
-	stack.add_child(title)
-	var hint := Label.new()
-	hint.text = _areas.message("map_hint", "")
-	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_style_label(hint, 12, Color("b8a888"))
-	stack.add_child(hint)
-	_map_area = Control.new()
-	_map_area.name = "MapArea"
-	_map_area.custom_minimum_size = Vector2(600, 330)
-	_map_area.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	stack.add_child(_map_area)
-	_map_info_label = Label.new()
-	_map_info_label.name = "MapInfo"
-	_map_info_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_style_label(_map_info_label, 12)
-	stack.add_child(_map_info_label)
-	_map_actions_box = VBoxContainer.new()
-	_map_actions_box.name = "MapActions"
-	_map_actions_box.add_theme_constant_override("separation", 4)
-	stack.add_child(_map_actions_box)
-	var close_button := Button.new()
-	close_button.name = "MapCloseButton"
-	close_button.text = _areas.message("close_button", "閉じる")
-	_style_button(close_button)
-	close_button.pressed.connect(close_map_panel)
-	stack.add_child(close_button)
-	_refresh_map_panel()
+# --- Map panel (appendix G/U): one system in
+# scripts/ui/map_panel.gd. The controller passes world state in
+# as Callables and keeps only the public entry points, so call
+# sites and tests are unchanged.
+
+func _setup_map_panel(canvas: CanvasLayer) -> void:
+	_map.setup({
+		"areas": _areas,
+		"exploration": _exploration,
+		"state": _area_state,
+		"orders": _area_orders,
+		"selected_field": get_selected_field,
+		"main_focus": _main_focus_value,
+		"swap_views": swap_views,
+		"status_label": _status_label,
+		"notify": add_notification,
+		"inventory": _inventory_ref,
+		"exploration_preparation": exploration_preparation,
+		"dispatch_area_order": _dispatch_area_order,
+		"dispatch_harvest_order": _dispatch_current_harvest_order,
+		"has_harvest_orders": _has_harvest_orders,
+		"refresh_order_list": _refresh_harvest_order_list,
+		"update_mini_title": _update_mini_title,
+		"update_clock": _update_clock_display,
+		"stop_settler": _stop_settler_moving,
+	})
+	_map.build(canvas)
+
+
+func _main_focus_value() -> String:
+	return _main_focus
+
+
+func _has_harvest_orders() -> bool:
+	return not _harvest_orders.is_empty()
+
+
+func _stop_settler_moving() -> void:
+	settler.stop_moving()
 
 
 func open_map_panel() -> void:
-	_refresh_map_panel()
-	if is_instance_valid(_map_panel):
-		_map_panel.visible = true
+	_map.open_panel()
 
 
 func close_map_panel() -> void:
-	if is_instance_valid(_map_panel):
-		_map_panel.visible = false
+	_map.close_panel()
 
 
 func toggle_map_panel() -> void:
-	if is_instance_valid(_map_panel) and _map_panel.visible:
-		close_map_panel()
-	else:
-		open_map_panel()
+	_map.toggle_panel()
 
 
 func is_map_panel_visible() -> bool:
-	return is_instance_valid(_map_panel) and _map_panel.visible
+	return _map.is_visible()
 
 
 func _refresh_map_panel() -> void:
-	if not is_instance_valid(_map_area):
-		return
-	var state := _area_state()
-	for child in _map_area.get_children():
-		child.queue_free()
-	var lines: Array[String] = []
-	var size := Vector2(600, 330)
-	for edge in state.get("edges", []):
-		if not edge is Array or edge.size() != 2:
-			continue
-		var a := _areas.node_by_id(state, str(edge[0]))
-		var b := _areas.node_by_id(state, str(edge[1]))
-		if a.is_empty() or b.is_empty():
-			continue
-		var line := Line2D.new()
-		line.width = 2.0
-		line.default_color = Color(0.72, 0.60, 0.40, 0.7)
-		line.points = PackedVector2Array([
-			Vector2(float(a.get("x", 0.5)), float(a.get("y", 0.5))) * size,
-			Vector2(float(b.get("x", 0.5)), float(b.get("y", 0.5))) * size])
-		_map_area.add_child(line)
-	for node in state.get("nodes", []):
-		var node_id := str(node.get("id", ""))
-		var label := MapPanelTextScript.node_label(
-			_areas.display_name(state, node_id),
-			node_id == get_selected_field())
-		lines.append(label)
-		var button := Button.new()
-		button.name = "MapNode_" + node_id
-		button.text = label
-		button.custom_minimum_size = Vector2(104, 30)
-		button.size = Vector2(104, 30)
-		button.position = Vector2(
-			float(node.get("x", 0.5)) * size.x - 52.0,
-			float(node.get("y", 0.5)) * size.y - 15.0)
-		if str(node.get("state", "")) != "undiscovered":
-			button.tooltip_text = _areas.kind_materials_text(
-				str(node.get("kind", "")))
-		_style_button(button)
-		button.pressed.connect(select_field_area.bind(node_id))
-		_map_area.add_child(button)
-	for child in _map_actions_box.get_children():
-		child.queue_free()
-	for action in _areas.frontier_actions(state):
-		var kind := str(action.get("kind", ""))
-		var text := MapPanelTextScript.frontier_action_text(
-			_areas.message, kind,
-			_areas.display_name(state, str(action.get("from", ""))),
-			_areas.display_name(state, str(action.get("to", ""))))
-		lines.append(text)
-		var action_button := Button.new()
-		action_button.name = "MapAction_%s_%s" % [kind,
-			str(action.get("to", ""))]
-		action_button.text = text
-		_style_button(action_button)
-		action_button.pressed.connect(_queue_area_order.bind(kind,
-			str(action.get("from", "")), str(action.get("to", ""))))
-		_map_actions_box.add_child(action_button)
-	# Far gathering from the selected visited field (U.2): one
-	# button per spot with stock left, danger noted in the text.
-	var selected_node := _areas.node_by_id(state, get_selected_field())
-	if not selected_node.is_empty() \
-			and get_selected_field() != "base" \
-			and str(selected_node.get("state", "")) == "visited":
-		for spot in selected_node.get("spots", []):
-			if not spot is Dictionary \
-					or int(spot.get("remaining", 0)) <= 0:
-				continue
-			var item_id := str(spot.get("item", ""))
-			var gather_text := MapPanelTextScript.far_gather_text(
-				_areas.message,
-				_areas.display_name(state, get_selected_field()),
-				_areas.item_name(item_id),
-				int(spot.get("remaining", 0)),
-				_areas.is_danger_kind(
-					str(selected_node.get("kind", ""))))
-			lines.append(gather_text)
-			var gather_button := Button.new()
-			gather_button.name = "MapGather_%s" % item_id
-			gather_button.text = gather_text
-			_style_button(gather_button)
-			gather_button.pressed.connect(order_far_gather.bind(
-				get_selected_field(), item_id))
-			_map_actions_box.add_child(gather_button)
-	if not selected_node.is_empty() \
-			and get_selected_field() != "base" \
-			and str(selected_node.get("state", "")) == "visited" \
-			and _exploration.is_explorable(
-				str(selected_node.get("kind", ""))):
-		var explore_kind := str(selected_node.get("kind", ""))
-		var explore_prep := exploration_preparation(explore_kind)
-		var explore_text := MapPanelTextScript.explore_text(
-			_exploration.message,
-			_areas.display_name(state, get_selected_field()),
-			_exploration.danger_for(explore_kind),
-			explore_prep.get("missing", []),
-			_exploration.missing_text(explore_prep))
-		lines.append(explore_text)
-		var explore_button := Button.new()
-		explore_button.name = "MapExplore"
-		explore_button.text = explore_text
-		_style_button(explore_button)
-		explore_button.pressed.connect(order_exploration.bind(
-			get_selected_field()))
-		_map_actions_box.add_child(explore_button)
-	for order in _area_orders():
-		var order_text := MapPanelTextScript.order_row_text(
-			_areas.message, _exploration.message, order,
-			_areas.display_name(state, str(order.get("to", ""))),
-			_areas.item_name(str(order.get("item_id", "")))
-				if str(order.get("kind", "")) == "gather" else "")
-		lines.append(order_text)
-		var order_label := Label.new()
-		order_label.text = order_text
-		_style_label(order_label, 12, Color("b8a888"))
-		_map_actions_box.add_child(order_label)
-	_map_panel_text = "\n".join(lines)
-	if is_instance_valid(_map_info_label):
-		_map_info_label.text = _status_label.text \
-			if is_instance_valid(_status_label) else ""
+	_map.refresh()
 
+
+func select_field_area(node_id: String) -> bool:
+	return _map.select_field_area(node_id)
+
+
+func order_survey(from_id: String, to_id: String) -> bool:
+	return _map.order_survey(from_id, to_id)
+
+
+func order_visit(from_id: String, to_id: String) -> bool:
+	return _map.order_visit(from_id, to_id)
+
+
+func order_far_gather(node_id: String, item_id: String,
+		quantity: int = 0) -> bool:
+	return _map.order_far_gather(node_id, item_id, quantity)
+
+
+func order_exploration(node_id: String) -> bool:
+	return _map.order_exploration(node_id)
+
+
+func cancel_area_order(index: int) -> bool:
+	return _map.cancel_area_order(index)
 
 
 # --- Title screen, new game, save / load (spec appendix M.1-M.4) ---

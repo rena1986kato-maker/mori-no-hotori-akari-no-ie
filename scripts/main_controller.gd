@@ -1371,6 +1371,23 @@ func get_leisure_snapshot() -> Dictionary:
 	return _resident_autonomy.get_leisure_snapshot()
 
 
+# Compatibility for the tests that drive these directly.
+func _handle_autonomous_action() -> void:
+	_resident_autonomy.handle_autonomous_action()
+
+
+func _advance_auto_craft(minutes: int) -> void:
+	_resident_autonomy.advance_auto_craft(minutes)
+
+
+func _advance_or_start_leisure(minutes: int) -> void:
+	_resident_autonomy.advance_or_start_leisure(minutes)
+
+
+func _settler_cell() -> Vector2i:
+	return _resident_autonomy.settler_cell()
+
+
 func try_conversation(partner_name: String,
 		partner_cell: Vector2i) -> bool:
 	return _resident_autonomy.try_conversation(

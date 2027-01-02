@@ -51,6 +51,8 @@ const GoalHelpTextScript = preload(
 	"res://scripts/ui/goal_help_text.gd")
 const ResidentAutonomyScript = preload(
 	"res://scripts/systems/resident_autonomy.gd")
+const AreaOrdersScript = preload(
+	"res://scripts/systems/area_orders.gd")
 
 @onready var area_view = $AreaView
 @onready var settler = $AreaView/Settler
@@ -249,7 +251,19 @@ var _immigrant_cells: Dictionary:
 # is one system in scripts/ui/immigrant_panel.gd; see
 # _setup_immigrant_panel.
 var _immigrant_ui = ImmigrantPanelScript.new()
-var _area_graph: Dictionary = {}
+# Area orders (appendix G/U, V.4): the graph state, queued
+# signpost orders, exploration state, dispatch, the working
+# timer and completion are one system in
+# scripts/systems/area_orders.gd; see _setup_area_orders. The
+# pure logic objects stay here and are passed in.
+var _area_flow = AreaOrdersScript.new()
+# Compatibility for the code and tests that read / replace the
+# graph directly; the state lives in the module.
+var _area_graph: Dictionary:
+	get:
+		return _area_flow._graph
+	set(value):
+		_area_flow._graph = value
 # The map panel (construction, refresh, field selection and the
 # receiving side of area orders) is one system in
 # scripts/ui/map_panel.gd; see _setup_map_panel.
@@ -537,6 +551,7 @@ func _build_hud() -> void:
 	_style_label(_status_label)
 	stack.add_child(_status_label)
 	_setup_resident_autonomy()
+	_setup_area_orders()
 	_setup_immigrant_flow()
 	_inventory_label = Label.new()
 	_inventory_label.name = "Inventory"
@@ -2657,394 +2672,116 @@ func _refresh_inventory() -> void:
 # shown in the mini window, save/restore, and far gathering from
 # visited areas (U.5 step 3).
 
+func _setup_area_orders() -> void:
+	_area_flow.setup({
+		"areas": _areas,
+		"exploration": _exploration,
+		"seasons": _seasons,
+		"clock": _clock,
+		"needs": _needs,
+		"area_view": area_view,
+		"settler": settler,
+		"status_label": _status_label,
+		"inventory": _inventory,
+		"harvest_orders": _harvest_orders,
+		"world_extras": func() -> Dictionary:
+			return _world_extras,
+		"today_weather": today_weather,
+		"is_unlocked": is_unlocked,
+		"raid_enabled": func() -> bool:
+			return _raid_enabled,
+		"raid_state": _raid_state,
+		"mira_walking": _mira_walking,
+		"has_pending_placement":
+			_construction_ui.has_pending_placement,
+		"life_action_empty":
+			_resident_autonomy.life_action_empty,
+		"clear_idle_actions":
+			_resident_autonomy.clear_idle_actions,
+		"settler_cell": _resident_autonomy.settler_cell,
+		"reserve_settings":
+			_resident_autonomy.get_reserve_settings,
+		"object_kind_count": _object_kind_count,
+		"resident_count": resident_count,
+		"weather_state": _weather_state,
+		"add_record": _add_record,
+		"notify": add_notification,
+		"autosave": autosave_now,
+		"refresh_inventory": _refresh_inventory,
+		"refresh_map_panel": _refresh_map_panel,
+		"refresh_order_list": _order_panel.refresh_list,
+		"dispatch_harvest": _order_panel.dispatch_current,
+		"update_mini_title": _update_mini_title,
+		"update_clock": _update_clock_display,
+	})
+
+
 func _area_state() -> Dictionary:
-	if _areas.config.is_empty():
-		_areas.load_config()
-	if _area_graph.is_empty():
-		_area_graph = _areas.normalize_state({})
-	return _area_graph
+	return _area_flow.state()
 
 
 func get_area_state() -> Dictionary:
-	return _area_state().duplicate(true)
+	return _area_flow.get_state()
 
 
 func area_node(node_id: String) -> Dictionary:
-	return _areas.node_by_id(_area_state(), node_id).duplicate(true)
+	return _area_flow.node(node_id)
 
 
 func get_selected_field() -> String:
-	return str(_area_state().get("selected_field", ""))
+	return _area_flow.selected_field()
 
 
 func _field_display_name() -> String:
-	var selected := get_selected_field()
-	if selected.is_empty():
-		return "獣道"
-	return _areas.display_name(_area_state(), selected)
+	return _area_flow.field_display_name()
 
 
 func _area_orders() -> Array:
-	var state := _area_state()
-	if not state.get("orders") is Array:
-		state["orders"] = []
-	return state["orders"]
+	return _area_flow.orders()
 
 
 func _area_order_active() -> bool:
-	var orders := _area_orders()
-	return not orders.is_empty() \
-		and str(orders[0].get("phase", "")) in ["walking", "working"]
+	return _area_flow.order_active()
 
 
 func _area_order_walking() -> bool:
-	var orders := _area_orders()
-	return not orders.is_empty() \
-		and str(orders[0].get("phase", "")) == "walking"
+	return _area_flow.order_walking()
 
 
-## Exploration state, normalized in place. Old saves without the
-## section read as no trips yet (V.5).
 func _exploration_state() -> Dictionary:
-	var state = _world_extras.get("exploration", {})
-	if not state is Dictionary:
-		state = {}
-		_world_extras["exploration"] = state
-	if not state.has("count"):
-		state["count"] = 0
-	if not state.get("log") is Array:
-		state["log"] = []
-	if not state.get("explored_nodes") is Array:
-		state["explored_nodes"] = []
-	return state
+	return _area_flow.exploration_state()
 
 
 func get_exploration_state() -> Dictionary:
-	return _exploration_state().duplicate(true)
+	return _area_flow.get_exploration_state()
 
 
-## Preparation at hand right now, reserve excluded (V.4).
 func exploration_preparation(kind_id: String) -> Dictionary:
-	var reserve := _resident_autonomy.get_reserve_settings()
-	var available: Dictionary = {}
-	for item_id in _inventory:
-		available[item_id] = maxi(int(_inventory[item_id])
-			- int(reserve.get(item_id, 0)), 0)
-	return _exploration.preparation(kind_id, available,
-		_object_kind_count("ward_lamp"))
+	return _area_flow.exploration_preparation(kind_id)
 
 
-## Items this far-gather trip will actually bring back: the
-## ordered quantity, capped by carry capacity and spot stock.
 func _far_gather_planned(order: Dictionary) -> int:
-	var node := _areas.node_by_id(_area_state(),
-		str(order.get("to", "")))
-	var spot := _areas.spot_for(node, str(order.get("item_id", "")))
-	var wanted := int(round(float(int(order.get("quantity",
-		_areas.carry_capacity()))) * _seasons.gather_multiplier(
-		_clock.season_index, str(order.get("item_id", "")))))
-	return mini(maxi(wanted, 0),
-		mini(_areas.carry_capacity(),
-			int(spot.get("remaining", 0))))
+	return _area_flow.far_gather_planned(order)
 
 
 func _far_gather_has_light(order: Dictionary) -> bool:
-	var node := _areas.node_by_id(_area_state(),
-		str(order.get("to", "")))
-	if not _areas.is_danger_kind(str(node.get("kind", ""))):
-		return true
-	return int(_inventory.get("torch", 0)) > 0
+	return _area_flow.far_gather_has_light(order)
 
 
-## Start the head area order when the resident is free, behind
-## harvest orders and Mira. An order that cannot return by 18:00
-## stays queued for tomorrow with the reason shown (U.2/G.3).
 func _dispatch_area_order() -> bool:
-	var orders := _area_orders()
-	if today_weather() == "storm":
-		if not orders.is_empty() \
-				and str(orders[0].get("kind", "")) == "explore" \
-				and str(orders[0].get("phase", "")) == "waiting" \
-				and not bool(orders[0].get("deferred", false)):
-			orders[0]["deferred"] = true
-			orders[0]["deferred_reason"] = "storm"
-			_status_label.text = _exploration.message(
-				"deferred_storm", "嵐のため、探索は明日に持ち越す。")
-			_refresh_map_panel()
-		return false
-	if orders.is_empty():
-		return false
-	var order: Dictionary = orders[0]
-	if str(order.get("phase", "")) != "waiting":
-		return true
-	if _needs.sleeping or not _resident_autonomy.life_action_empty() \
-			or not _harvest_orders.is_empty() or _mira_walking() \
-			or _construction_ui.has_pending_placement():
-		return false
-	var target := _areas.node_by_id(_area_state(),
-		str(order.get("to", "")))
-	var distance := int(target.get("distance", 1))
-	# Exploration does not depart on a raid-omen day (V.4).
-	if str(order.get("kind", "")) == "explore" and _raid_enabled \
-			and int(_raid_state().get("next_day", -1)) \
-				== _clock.total_day_index + 1:
-		if not bool(order.get("deferred", false)):
-			order["deferred"] = true
-			order["deferred_reason"] = "omen"
-			_status_label.text = _exploration.message(
-				"deferred_omen",
-				"襲撃の予兆があるため、探索は明日に持ち越す。")
-			_refresh_map_panel()
-			_order_panel.refresh_list()
-		return false
-	var gather_minutes := 0
-	if str(order.get("kind", "")) == "explore":
-		gather_minutes = _exploration.onsite_minutes()
-	if str(order.get("kind", "")) == "gather":
-		if _far_gather_planned(order) <= 0:
-			orders.pop_front()
-			_status_label.text = _areas.message("far_gather_empty",
-				"%sの%sはもう残っていない。") % [
-				_areas.display_name(_area_state(),
-					str(order.get("to", ""))),
-				_areas.item_name(str(order.get("item_id", "")))]
-			add_notification("info", _status_label.text)
-			_refresh_map_panel()
-			_order_panel.refresh_list()
-			return _dispatch_area_order()
-		gather_minutes = _areas.gather_minutes(
-			str(target.get("kind", "")),
-			_far_gather_planned(order),
-			_far_gather_has_light(order))
-	if not _areas.can_finish_by(_clock.minute_of_day,
-			str(order.get("kind", "")), distance, gather_minutes,
-			today_weather() == "snow", is_unlocked("shortcut")):
-		if not bool(order.get("deferred", false)):
-			order["deferred"] = true
-			order["deferred_reason"] = "evening"
-			_status_label.text = _areas.message("deferred_evening",
-				"18:00までに戻れないため、明日に持ち越す。")
-			_refresh_map_panel()
-		return false
-	order["deferred"] = false
-	_resident_autonomy.clear_idle_actions()
-	order["phase"] = "walking"
-	var cell := _signpost_cell()
-	if cell.x < 0 or cell == _resident_autonomy.settler_cell():
-		_begin_area_work()
-		return true
-	var path: Array[Vector2i] = area_view.find_path(
-		_resident_autonomy.settler_cell(), cell)
-	if path.is_empty():
-		_begin_area_work()
-		return true
-	settler.follow_path(path, area_view.tile_size)
-	_refresh_map_panel()
-	return true
+	return _area_flow.dispatch()
 
 
 func _signpost_cell() -> Vector2i:
-	var signpost := _areas.signpost_tile()
-	var start := _resident_autonomy.settler_cell()
-	var best := Vector2i(-1, -1)
-	var best_length := 2147483647
-	for offset in [Vector2i(0, -1), Vector2i(-1, 0), Vector2i(1, 0),
-			Vector2i(0, 1), Vector2i(-1, -1), Vector2i(1, -1),
-			Vector2i(-1, 1), Vector2i(1, 1), Vector2i.ZERO]:
-		var candidate: Vector2i = signpost + offset
-		if not area_view.is_tile_walkable(candidate):
-			continue
-		if candidate == start:
-			return start
-		var path: Array[Vector2i] = area_view.find_path(
-			start, candidate)
-		if not path.is_empty() and path.size() < best_length:
-			best_length = path.size()
-			best = candidate
-	return best
+	return _area_flow.signpost_cell()
 
 
 func _begin_area_work() -> void:
-	var orders := _area_orders()
-	if orders.is_empty():
-		return
-	var order: Dictionary = orders[0]
-	var target := _areas.node_by_id(_area_state(),
-		str(order.get("to", "")))
-	order["phase"] = "working"
-	var kind := str(order.get("kind", ""))
-	if kind == "survey":
-		order["remaining"] = _areas.survey_minutes()
-	elif kind == "gather":
-		# Round trip plus gathering; a torch is consumed as the
-		# light for a danger area (appendix F: 1回分).
-		var planned := _far_gather_planned(order)
-		order["planned"] = planned
-		var has_light := _far_gather_has_light(order)
-		if _areas.is_danger_kind(str(target.get("kind", ""))) \
-				and has_light:
-			_inventory["torch"] = int(_inventory.get("torch", 0)) - 1
-			_refresh_inventory()
-		order["remaining"] = _areas.order_minutes("gather",
-			int(target.get("distance", 1)),
-			_areas.gather_minutes(str(target.get("kind", "")),
-				planned, has_light),
-			today_weather() == "snow", is_unlocked("shortcut"))
-	elif kind == "explore":
-		# Preparation is settled at departure: one meal and a
-		# torch are consumed, rope and herbs come back (V.4).
-		var prep := exploration_preparation(
-			str(target.get("kind", "")))
-		order["prep"] = prep
-		order["residents"] = resident_count()
-		if bool(prep.get("has_food", false)):
-			var food_item := str(prep.get("food_item", ""))
-			_inventory[food_item] = int(
-				_inventory.get(food_item, 0)) - 1
-		if bool(prep.get("consume_torch", false)):
-			_inventory["torch"] = int(
-				_inventory.get("torch", 0)) - 1
-		_refresh_inventory()
-		order["remaining"] = _areas.order_minutes("explore",
-			int(target.get("distance", 1)),
-			_exploration.onsite_minutes(),
-			today_weather() == "snow", is_unlocked("shortcut"))
-	else:
-		order["remaining"] = _areas.travel_minutes(
-			int(target.get("distance", 1)),
-			today_weather() == "snow", is_unlocked("shortcut"))
-	_refresh_map_panel()
-	_order_panel.refresh_list()
+	_area_flow.begin_work()
 
 
-## Advance the working area-order timer by game minutes.
-## Completion moves the state forward (or brings the far-gather
-## haul home), notifies, autosaves where U.4 lists it, and lets
-## the next queued instruction start.
 func advance_area_orders(minutes: int) -> bool:
-	var orders := _area_orders()
-	if orders.is_empty() or minutes <= 0:
-		return false
-	var order: Dictionary = orders[0]
-	if str(order.get("phase", "")) != "working":
-		return false
-	order["remaining"] = int(order.get("remaining", 0)) - minutes
-	if int(order["remaining"]) > 0:
-		return false
-	orders.pop_front()
-	var state := _area_state()
-	var to_id := str(order.get("to", ""))
-	var node := _areas.node_by_id(state, to_id)
-	if str(order.get("kind", "")) == "survey":
-		_areas.advance_state(state, to_id, "known")
-		_status_label.text = _areas.message("survey_done",
-			"道の先は%sだった。主な素材：%s") % [
-			_areas.kind_name(str(node.get("kind", ""))),
-			_areas.kind_materials_text(str(node.get("kind", "")))]
-		autosave_now("area_known")
-	elif str(order.get("kind", "")) == "gather":
-		var item_id := str(order.get("item_id", ""))
-		var spot := _areas.spot_for(node, item_id)
-		var brought := mini(int(order.get("planned",
-			order.get("quantity", 0))),
-			int(spot.get("remaining", 0)))
-		if not spot.is_empty():
-			spot["remaining"] = int(spot.get("remaining", 0)) \
-				- brought
-		if brought > 0:
-			_inventory[item_id] = int(_inventory.get(item_id, 0)) \
-				+ brought
-			_refresh_inventory()
-		_status_label.text = _areas.message("far_gather_done",
-			"%sから%s×%dを持ち帰った。") % [
-			_areas.display_name(state, to_id),
-			_areas.item_name(item_id), brought]
-	elif str(order.get("kind", "")) == "explore":
-		_complete_exploration(order, node, to_id)
-	else:
-		_areas.advance_state(state, to_id, "visited")
-		state["selected_field"] = to_id
-		_status_label.text = _areas.message("visit_done",
-			"%sに着いた。小窓に表示する。") % _areas.display_name(
-			state, to_id)
-		autosave_now("area_visited")
-	add_notification("info", _status_label.text)
-	settler.show_bubble(_status_label.text)
-	_update_mini_title()
-	_update_clock_display()
-	_refresh_map_panel()
-	_order_panel.refresh_list()
-	if not _harvest_orders.is_empty():
-		_order_panel.dispatch_current()
-	else:
-		_dispatch_area_order()
-	return true
-
-
-## Exploration return (V.4): discoveries into the inventory, a
-## record and a new gathering spot the first time a place is
-## explored deep, the trip in the saved log, and a report.
-func _complete_exploration(order: Dictionary, node: Dictionary,
-		to_id: String) -> void:
-	var kind_id := str(node.get("kind", ""))
-	var prep: Dictionary = order.get("prep", {})
-	if prep.is_empty():
-		prep = exploration_preparation(kind_id)
-	var state := _exploration_state()
-	var result := _exploration.discoveries(kind_id, prep,
-		int(order.get("residents", resident_count())),
-		int(_weather_state().get("seed", 0)),
-		int(state.get("count", 0)), to_id)
-	var items: Dictionary = result.get("items", {})
-	var parts: Array[String] = []
-	for item_id in items:
-		_inventory[item_id] = int(_inventory.get(item_id, 0)) \
-			+ int(items[item_id])
-		parts.append("%s×%d" % [
-			_exploration.item_name(str(item_id)),
-			int(items[item_id])])
-	_refresh_inventory()
-	var deep := bool(result.get("deep", false))
-	var first_deep := deep \
-		and not (state["explored_nodes"] as Array).has(to_id)
-	if first_deep:
-		(state["explored_nodes"] as Array).append(to_id)
-		var kind_data: Dictionary = _exploration.kinds.get(
-			kind_id, {})
-		_add_record("exploration_" + to_id,
-			str(kind_data.get("record_title", "探索の記録")),
-			str(kind_data.get("record_text", "")))
-		# A new gathering spot where the deep table points.
-		var deep_table: Array = kind_data.get("deep", [])
-		if not deep_table.is_empty():
-			var spot_item := str(deep_table[0])
-			if _areas.spot_for(node, spot_item).is_empty():
-				(node.get("spots", []) as Array).append({
-					"item": spot_item,
-					"remaining": int(_exploration.rules.get(
-						"new_spot_amount", 10)),
-					"max": int(_exploration.rules.get(
-						"new_spot_amount", 10))})
-	state["count"] = int(state.get("count", 0)) + 1
-	(state["log"] as Array).append({
-		"day": _clock.total_day_index, "node_id": to_id,
-		"kind": kind_id, "danger": _exploration.danger_for(kind_id),
-		"deep": deep, "items": items.duplicate(true)})
-	var area_name := _areas.display_name(_area_state(), to_id)
-	_status_label.text = _exploration.message("report",
-		"%sの探索から帰った。%sを持ち帰った。") % [
-		area_name, "・".join(parts)] if not parts.is_empty() \
-		else _exploration.message("report_empty",
-			"%sの探索から帰った。") % area_name
-	_status_label.text += _exploration.message("deep",
-		"奥まで進んだ。") if deep else _exploration.message(
-			"entrance_only", "入口付近だけを見て帰った。")
-	if first_deep:
-		_status_label.text += _exploration.message("new_spot",
-			"新しい採取地点も見つけた。")
-		_status_label.text += _exploration.message(
-			"record_added", "記録をギャラリーに加えた。")
-	autosave_now("exploration_return")
+	return _area_flow.advance(minutes)
 
 
 # --- Map panel (appendix G/U): one system in

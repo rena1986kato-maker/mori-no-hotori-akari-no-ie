@@ -41,8 +41,8 @@ const RitaTradePanelScript = preload(
 	"res://scripts/ui/rita_trade_panel.gd")
 const MapPanelScript = preload(
 	"res://scripts/ui/map_panel.gd")
-const OrderListTextScript = preload(
-	"res://scripts/ui/order_list_text.gd")
+const OrderPanelScript = preload(
+	"res://scripts/ui/order_panel.gd")
 const GhostListTextScript = preload(
 	"res://scripts/ui/ghost_list_text.gd")
 const StatusTextScript = preload(
@@ -65,9 +65,6 @@ var _main_camera: Camera2D
 var _mini_camera: Camera2D
 var _mini_area: Node2D
 var _mini_settler: Node2D
-var _harvest_quantity: SpinBox
-var _harvest_target_toggle: CheckBox
-var _harvest_urgent_toggle: CheckBox
 var _order_messages: Dictionary = {}
 var _order_max_quantity: int = 99
 var _range_min_drag_pixels: float = 12.0
@@ -77,8 +74,6 @@ var _drag_start_local: Vector2 = Vector2.ZERO
 var _drag_current_local: Vector2 = Vector2.ZERO
 var _drag_pending: bool = false
 var _range_overlay: Node2D
-var _harvest_order_list: VBoxContainer
-var _harvest_order_notice: Label
 var _main_focus: String = "base"
 var _mini_focus: String = "field"
 var _inventory: Dictionary = {
@@ -124,7 +119,11 @@ var _inventory: Dictionary = {
 }
 var _pending_resource_id: String = ""
 var _harvest_orders: Array[Dictionary] = []
-var _next_harvest_order_id: int = 1
+# The instruction panel, order list and harvest-order running
+# are one system in scripts/ui/order_panel.gd; see
+# _setup_order_panel. The queue array itself stays here and is
+# shared with the module (mutated in place).
+var _order_panel = OrderPanelScript.new()
 var _pending_placement_recipe_id: String = ""
 var _pending_placement_anchor: Vector2i = Vector2i(-1, -1)
 # Blueprint ghosts (appendix Q): placed in order, carried to, built,
@@ -498,48 +497,7 @@ func _build_hud() -> void:
 	_needs_label.name = "Needs"
 	_style_label(_needs_label)
 	stack.add_child(_needs_label)
-	var harvest_controls := HBoxContainer.new()
-	var quantity_label := Label.new()
-	quantity_label.text = "採取数"
-	_style_label(quantity_label)
-	harvest_controls.add_child(quantity_label)
-	_harvest_quantity = SpinBox.new()
-	_harvest_quantity.name = "HarvestQuantity"
-	_harvest_quantity.min_value = 1
-	_harvest_quantity.max_value = _order_max_quantity
-	_harvest_quantity.step = 1
-	_harvest_quantity.value = 1
-	_harvest_quantity.custom_minimum_size.x = 90
-	harvest_controls.add_child(_harvest_quantity)
-	var quantity_help := Label.new()
-	quantity_help.text = "素材をクリックして予約"
-	_style_label(quantity_help, 12, Color("b8a888"))
-	harvest_controls.add_child(quantity_help)
-	stack.add_child(harvest_controls)
-	var order_kind_controls := HBoxContainer.new()
-	_harvest_target_toggle = CheckBox.new()
-	_harvest_target_toggle.name = "HarvestTargetToggle"
-	_harvest_target_toggle.text = "目標数まで"
-	_harvest_target_toggle.tooltip_text = "採取数を「在庫が何個になるまで」として指示する"
-	order_kind_controls.add_child(_harvest_target_toggle)
-	_harvest_urgent_toggle = CheckBox.new()
-	_harvest_urgent_toggle.name = "HarvestUrgentToggle"
-	_harvest_urgent_toggle.text = "緊急"
-	_harvest_urgent_toggle.tooltip_text = "指示リストの先頭へ割り込ませる"
-	order_kind_controls.add_child(_harvest_urgent_toggle)
-	stack.add_child(order_kind_controls)
-	_harvest_order_notice = Label.new()
-	_harvest_order_notice.name = "HarvestOrderNotice"
-	_harvest_order_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_style_label(_harvest_order_notice)
-	stack.add_child(_harvest_order_notice)
-	var order_scroll := ScrollContainer.new()
-	order_scroll.custom_minimum_size = Vector2(350, 85)
-	stack.add_child(order_scroll)
-	_harvest_order_list = VBoxContainer.new()
-	_harvest_order_list.name = "HarvestOrderList"
-	_harvest_order_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	order_scroll.add_child(_harvest_order_list)
+	_setup_order_panel(stack)
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(360, 150)
 	stack.add_child(scroll)
@@ -704,7 +662,7 @@ func _build_hud() -> void:
 	_mini_camera.make_current()
 	_mini_area.sync_state_from(area_view)
 	_update_mini_title()
-	_refresh_harvest_order_list()
+	_order_panel.refresh_list()
 	_refresh_ghost_list()
 	_refresh_recipe_buttons()
 
@@ -786,7 +744,7 @@ func set_panel_visible(panel_id: String, visible: bool) -> void:
 		_hud_toggle_buttons[panel_id].set_pressed_no_signal(visible)
 	_save_hud_visibility()
 	_refresh_goal_card(false)
-	_refresh_harvest_order_list()
+	_order_panel.refresh_list()
 
 
 func is_panel_visible(panel_id: String) -> bool:
@@ -2582,7 +2540,7 @@ func cancel_mira_order() -> bool:
 		"ミラへの指示を取り消した。")
 	_refresh_mira_panel()
 	if not _harvest_orders.is_empty():
-		_dispatch_current_harvest_order()
+		_order_panel.dispatch_current()
 	return true
 
 
@@ -2716,7 +2674,7 @@ func _complete_mira_action() -> void:
 			open_mira_panel()
 	_refresh_mira_panel()
 	if not _harvest_orders.is_empty():
-		_dispatch_current_harvest_order()
+		_order_panel.dispatch_current()
 
 
 # --- Candidate panel (S.1/S.2) ---
@@ -3441,7 +3399,7 @@ func _complete_immigrant_action(candidate_id: String) -> void:
 		autosave_now("immigrant_request_done")
 	_immigrant_ui.refresh()
 	if not _harvest_orders.is_empty():
-		_dispatch_current_harvest_order()
+		_order_panel.dispatch_current()
 
 
 # --- Candidate / rumor panel (H.6) ---
@@ -3478,7 +3436,7 @@ func _setup_immigrant_panel(canvas: CanvasLayer) -> void:
 		"stop_settler": settler.stop_moving,
 		"has_harvest_orders": func() -> bool:
 			return not _harvest_orders.is_empty(),
-		"dispatch_harvest_order": _dispatch_current_harvest_order,
+		"dispatch_harvest_order": _order_panel.dispatch_current,
 		"order_shortage_material": order_shortage_material,
 	})
 	_immigrant_ui.build(canvas)
@@ -4480,20 +4438,7 @@ func _notify_recipe_shortage(recipe_id: String) -> void:
 ## Pressing a shortage button queues a target-count order for the
 ## deficit plus what is already in stock (appendix P.3).
 func order_shortage_material(item_id: String, deficit: int) -> int:
-	if deficit <= 0:
-		return -1
-	var resource_ids: Array[String] = area_view.get_available_resource_ids(item_id)
-	if resource_ids.is_empty():
-		_status_label.text = "その素材は今は採れる場所がない。"
-		return -1
-	var target := int(_inventory.get(item_id, 0)) + deficit
-	var order_id := enqueue_harvest_order(resource_ids[0], target, "target")
-	if order_id > 0:
-		var resource: Dictionary = area_view.get_resource_by_id(resource_ids[0])
-		_status_label.text = str(_order_messages.get(
-			"shortage_ordered", "%sを在庫%d個まで集める指示を予約した。")) % [
-			resource.get("name", "素材"), target]
-	return order_id
+	return _order_panel.order_shortage(item_id, deficit)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not _game_started:
@@ -4666,97 +4611,27 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _cancel_range_drag() -> void:
 	_drag_pending = false
-	if is_instance_valid(_range_overlay):
-		_range_overlay.hide_selection()
+	_order_panel.cancel_range_drag()
 
 
-func _range_rect(start: Vector2, end: Vector2) -> Rect2:
-	return Rect2(start, end - start).abs()
-
-
-## Same-material resources inside the drag rectangle (P.2): the kind
-## comes from the drag start, or the first resource found in the rect.
 func select_range_resources(start: Vector2, end: Vector2) -> Dictionary:
-	var in_rect: Array[Dictionary] = area_view.get_resources_in_rect(_range_rect(start, end))
-	if in_rect.is_empty():
-		return {"resources": [], "item_id": "", "name": "", "total": 0, "count": 0}
-	var start_resource: Dictionary = area_view.get_resource_at(start)
-	var item_id := str(start_resource.get("item_id", "")) \
-		if not start_resource.is_empty() else str(in_rect[0].get("item_id", ""))
-	var selected: Array[Dictionary] = []
-	var total := 0
-	for resource in in_rect:
-		if str(resource.get("item_id", "")) == item_id:
-			selected.append(resource)
-			total += int(resource.get("amount", 0))
-	return {
-		"resources": selected,
-		"item_id": item_id,
-		"name": str(selected[0].get("name", "素材")) if not selected.is_empty() else "",
-		"total": total,
-		"count": selected.size(),
-	}
+	return _order_panel.select_range(start, end)
 
 
 func _update_range_overlay() -> void:
-	if _drag_start_local.distance_to(_drag_current_local) < _range_min_drag_pixels:
-		_range_overlay.hide_selection()
-		return
-	var selection := select_range_resources(_drag_start_local, _drag_current_local)
-	var text := str(_order_messages.get("range_none", "その範囲に採れる素材がない。"))
-	if int(selection.get("count", 0)) > 0:
-		text = str(_order_messages.get("range_dragging", "%s %dか所・合計%d個")) % [
-			selection.get("name", "素材"), int(selection["count"]), int(selection["total"])]
-	_range_overlay.show_selection(_range_rect(_drag_start_local, _drag_current_local), text)
+	_order_panel.update_range_overlay(
+		_drag_start_local, _drag_current_local)
 
 
-## Confirms a range drag as one order (P.2). The quantity is capped by
-## the total left in the rectangle; a harvest count above 1 caps it
-## further, otherwise the whole range is ordered.
 func enqueue_range_harvest_order(start: Vector2, end: Vector2,
 		requested_quantity: int = -1, kind: String = "normal",
 		urgent: bool = false) -> int:
-	var selection := select_range_resources(start, end)
-	if int(selection.get("count", 0)) == 0:
-		_status_label.text = str(_order_messages.get(
-			"range_none", "その範囲に採れる素材がない。"))
-		return -1
-	var total := int(selection["total"])
-	var quantity := total
-	if requested_quantity > 1:
-		quantity = mini(requested_quantity, total)
-	if kind == "target":
-		quantity = int(_inventory.get(str(selection["item_id"]), 0)) + quantity
-	var resources: Array = selection["resources"]
-	var resource_ids: Array[String] = []
-	for resource in resources:
-		resource_ids.append(str(resource.get("id", "")))
-	var order_id := enqueue_harvest_order(resource_ids[0], quantity, kind, urgent)
-	if order_id > 0:
-		for order in _harvest_orders:
-			if int(order.get("id", -1)) == order_id:
-				order["resource_ids"] = resource_ids
-		_status_label.text = str(_order_messages.get(
-			"range_order", "%sを範囲で%dか所、合計%d個集める指示を予約した。")) % [
-			selection.get("name", "素材"), int(selection["count"]),
-			quantity if kind != "target" else quantity - int(_inventory.get(str(selection["item_id"]), 0))]
-		_refresh_harvest_order_list()
-	elif order_id == 0:
-		_status_label.text = str(_order_messages.get(
-			"target_already_met", "%sはもう目標の%d個ある。")) % [
-			selection.get("name", "素材"), quantity]
-	return order_id
+	return _order_panel.enqueue_range(
+		start, end, requested_quantity, kind, urgent)
 
 
 func _confirm_range_drag(start: Vector2, end: Vector2) -> void:
-	var requested := roundi(_harvest_quantity.value) \
-		if is_instance_valid(_harvest_quantity) else -1
-	var kind := "target" if is_instance_valid(_harvest_target_toggle) \
-		and _harvest_target_toggle.button_pressed else "normal"
-	var urgent := is_instance_valid(_harvest_urgent_toggle) \
-		and _harvest_urgent_toggle.button_pressed
-	enqueue_range_harvest_order(start, end, requested, kind, urgent)
-
+	_order_panel.confirm_range_drag(start, end)
 
 func _handle_recipe_click(local_click: Vector2) -> void:
 	var recipe: Dictionary = _crafting.get_recipe(_selected_recipe_id)
@@ -5283,7 +5158,7 @@ func _resume_pending_instruction() -> void:
 			_complete_pending_placement()
 		return
 	if not _harvest_orders.is_empty():
-		_dispatch_current_harvest_order()
+		_order_panel.dispatch_current()
 		return
 	if _dispatch_mira_action():
 		return
@@ -5293,7 +5168,7 @@ func _resume_pending_instruction() -> void:
 
 func _resume_pending_resource_order() -> void:
 	if not _harvest_orders.is_empty():
-		_dispatch_current_harvest_order()
+		_order_panel.dispatch_current()
 		return
 	if _pending_resource_id.is_empty() or _needs.sleeping:
 		return
@@ -5329,291 +5204,63 @@ func _complete_pending_placement() -> void:
 	_place_ghost(recipe_id, anchor)
 
 
+## Wires the instruction panel / order system (appendix P) into
+## the main panel stack; see scripts/ui/order_panel.gd.
+func _setup_order_panel(stack: VBoxContainer) -> void:
+	_order_panel.setup({
+		"area_view": area_view,
+		"settler": settler,
+		"status_label": _status_label,
+		"orders": _harvest_orders,
+		"messages": _order_messages,
+		"max_quantity": _order_max_quantity,
+		"range_min_drag": _range_min_drag_pixels,
+		"range_overlay": _range_overlay,
+		"areas": _areas,
+		"exploration": _exploration,
+		"seasons": _seasons,
+		"autonomy": _autonomy,
+		"inventory": _inventory_ref,
+		"notify": add_notification,
+		"today_weather": today_weather,
+		"sleeping": func() -> bool:
+			return _needs.sleeping,
+		"minute_of_day": func() -> int:
+			return _clock.minute_of_day,
+		"total_day_index": func() -> int:
+			return _clock.total_day_index,
+		"seasonal_gather_amount": _seasonal_gather_amount,
+		"refresh_inventory": _refresh_inventory,
+		"area_state": _area_state,
+		"area_orders": _area_orders,
+		"area_order_active": _area_order_active,
+		"cancel_area_order": cancel_area_order,
+		"dispatch_mira": _dispatch_mira_action,
+		"dispatch_area": _dispatch_area_order,
+	})
+	_order_panel.build_into(stack)
+
+
+## Instruction entry points (appendix P); the panel, list and
+## order running live in the order panel module.
 func _order_harvest(resource: Dictionary) -> void:
-	var quantity := roundi(_harvest_quantity.value) if is_instance_valid(_harvest_quantity) else 1
-	var kind := "target" if is_instance_valid(_harvest_target_toggle) and _harvest_target_toggle.button_pressed else "normal"
-	var urgent := is_instance_valid(_harvest_urgent_toggle) and _harvest_urgent_toggle.button_pressed
-	var order_id := enqueue_harvest_order(str(resource.get("id", "")), quantity, kind, urgent)
-	if order_id < 0:
-		_status_label.text = "その素材はもう採れない。"
-		return
-	if order_id == 0:
-		_status_label.text = str(_order_messages.get("target_already_met", "%sはもう目標の%d個ある。")) % [resource.get("name", "素材"), quantity]
-		return
-	if kind == "target":
-		_status_label.text = "%sを在庫%d個まで集める指示を予約した。" % [resource.get("name", "素材"), quantity]
-	else:
-		_status_label.text = "%sを%d個集める指示を予約した。" % [resource.get("name", "素材"), quantity]
+	_order_panel.order_harvest(resource)
 
 
-## Priority rank (appendix P.1): urgent first, then normal, then target.
-func _order_rank(order: Dictionary) -> int:
-	if bool(order.get("urgent", false)):
-		return 0
-	return 2 if str(order.get("kind", "normal")) == "target" else 1
-
-
-func _target_met(order: Dictionary) -> bool:
-	return str(order.get("kind", "normal")) == "target" and int(_inventory.get(str(order.get("item_id", "")), 0)) >= int(order.get("quantity", 0))
-
-
-## Queues a harvest order. kind "normal" collects `quantity` more;
-## kind "target" collects until the inventory holds `quantity` (judged
-## from the inventory, so other work counts too). Returns the order id,
-## 0 when a target is already met, -1 when the material cannot be taken.
 func enqueue_harvest_order(resource_id: String, quantity: int, kind: String = "normal", urgent: bool = false) -> int:
-	if quantity <= 0:
-		return -1
-	quantity = mini(quantity, _order_max_quantity)
-	var resource: Dictionary = area_view.get_resource_by_id(resource_id)
-	if resource.is_empty() or int(resource.get("amount", 0)) <= 0:
-		return -1
-	var item_id := str(resource.get("item_id", ""))
-	if kind == "target":
-		if int(_inventory.get(item_id, 0)) >= quantity:
-			return 0
-		# One target per material: raise the existing one instead of
-		# queueing a duplicate that would collect twice (P.1).
-		for existing in _harvest_orders:
-			if str(existing.get("kind", "normal")) == "target" and str(existing.get("item_id", "")) == item_id:
-				existing["quantity"] = maxi(int(existing.get("quantity", 0)), quantity)
-				if urgent:
-					existing["urgent"] = true
-				_refresh_harvest_order_list()
-				return int(existing.get("id", 0))
-	var order_id := _next_harvest_order_id
-	_next_harvest_order_id += 1
-	var order := {
-		"id": order_id,
-		"item_id": item_id,
-		"name": str(resource.get("name", "素材")),
-		"quantity": quantity,
-		"collected": 0,
-		"resource_id": resource_id,
-		"kind": kind,
-		"urgent": urgent,
-	}
-	var rank := _order_rank(order)
-	var insert_index := _harvest_orders.size()
-	for index in range(_harvest_orders.size()):
-		if _order_rank(_harvest_orders[index]) > rank:
-			insert_index = index
-			break
-	_harvest_orders.insert(insert_index, order)
-	_harvest_order_notice.text = ""
-	_refresh_harvest_order_list()
-	if insert_index == 0:
-		if _harvest_orders.size() > 1:
-			settler.stop_moving()
-		_dispatch_current_harvest_order()
-	return order_id
+	return _order_panel.enqueue(resource_id, quantity, kind, urgent)
+
 
 func get_harvest_order_snapshots() -> Array[Dictionary]:
-	var result: Array[Dictionary] = []
-	for order in _harvest_orders:
-		result.append(order.duplicate(true))
-	return result
+	return _order_panel.snapshots()
+
 
 func cancel_harvest_order(order_id: int) -> bool:
-	for index in range(_harvest_orders.size()):
-		if int(_harvest_orders[index].get("id", -1)) != order_id:
-			continue
-		var was_active := index == 0
-		_harvest_orders.remove_at(index)
-		_refresh_harvest_order_list()
-		if was_active:
-			settler.stop_moving()
-			_dispatch_current_harvest_order()
-		return true
-	return false
+	return _order_panel.cancel(order_id)
+
 
 func move_harvest_order(order_id: int, direction: int) -> bool:
-	if direction == 0:
-		return false
-	for index in range(_harvest_orders.size()):
-		if int(_harvest_orders[index].get("id", -1)) != order_id:
-			continue
-		var target_index := index + (-1 if direction < 0 else 1)
-		if target_index < 0 or target_index >= _harvest_orders.size():
-			return false
-		var moved_order: Dictionary = _harvest_orders[index]
-		_harvest_orders[index] = _harvest_orders[target_index]
-		_harvest_orders[target_index] = moved_order
-		_refresh_harvest_order_list()
-		if mini(index, target_index) == 0:
-			settler.stop_moving()
-			_dispatch_current_harvest_order()
-		return true
-	return false
-
-func _refresh_harvest_order_list() -> void:
-	if not is_instance_valid(_harvest_order_list):
-		return
-	for child in _harvest_order_list.get_children():
-		_harvest_order_list.remove_child(child)
-		child.queue_free()
-	for index in range(_harvest_orders.size()):
-		var order: Dictionary = _harvest_orders[index]
-		var row := HBoxContainer.new()
-		row.name = "HarvestOrderRow_%d" % int(order.get("id", 0))
-		var label := Label.new()
-		label.text = OrderListTextScript.harvest_order_text(
-			order, index == 0,
-			int(_inventory.get(str(order.get("item_id", "")), 0)))
-		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_style_label(label, 13)
-		row.add_child(label)
-		var up_button := Button.new()
-		up_button.text = OrderListTextScript.up_button_text()
-		up_button.disabled = index == 0
-		up_button.pressed.connect(move_harvest_order.bind(int(order["id"]), -1))
-		_style_button(up_button)
-		row.add_child(up_button)
-		var down_button := Button.new()
-		down_button.text = OrderListTextScript.down_button_text()
-		down_button.disabled = index >= _harvest_orders.size() - 1
-		down_button.pressed.connect(move_harvest_order.bind(int(order["id"]), 1))
-		_style_button(down_button)
-		row.add_child(down_button)
-		var cancel_button := Button.new()
-		cancel_button.text = OrderListTextScript.cancel_button_text()
-		cancel_button.pressed.connect(cancel_harvest_order.bind(int(order["id"])))
-		_style_button(cancel_button)
-		row.add_child(cancel_button)
-		_harvest_order_list.add_child(row)
-	# Far-gather orders share the instruction list, with the
-	# material and area name shown (G.4/U.2).
-	var area_orders := _area_orders()
-	for index in range(area_orders.size()):
-		var area_order: Dictionary = area_orders[index]
-		if str(area_order.get("kind", "")) not in ["gather", "explore"]:
-			continue
-		var gather_row := HBoxContainer.new()
-		gather_row.name = "FarGatherOrderRow_%d" % index
-		var gather_label := Label.new()
-		gather_label.text = OrderListTextScript.area_order_text(
-			_areas.message, _exploration.message, area_order,
-			_areas.display_name(_area_state(),
-				str(area_order.get("to", ""))),
-			_areas.item_name(str(area_order.get("item_id", ""))))
-		gather_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_style_label(gather_label, 13)
-		gather_row.add_child(gather_label)
-		var gather_cancel := Button.new()
-		gather_cancel.text = OrderListTextScript.cancel_button_text()
-		gather_cancel.pressed.connect(cancel_area_order.bind(index))
-		_style_button(gather_cancel)
-		gather_row.add_child(gather_cancel)
-		_harvest_order_list.add_child(gather_row)
-
-func _find_resource_for_order(order: Dictionary, start: Vector2i) -> String:
-	var resource_ids: Array[String] = area_view.get_available_resource_ids(str(order.get("item_id", "")))
-	var range_ids: Array = order.get("resource_ids", [])
-	if not range_ids.is_empty():
-		var in_range: Array[String] = []
-		for resource_id in resource_ids:
-			if range_ids.has(resource_id):
-				in_range.append(resource_id)
-		resource_ids = in_range
-	var preferred_id := str(order.get("resource_id", ""))
-	if resource_ids.has(preferred_id):
-		resource_ids.erase(preferred_id)
-		resource_ids.push_front(preferred_id)
-	var best_resource_id := ""
-	var best_path_length := 2147483647
-	for resource_id in resource_ids:
-		var target: Vector2i = area_view.get_resource_work_tile(resource_id, start)
-		if target.x < 0:
-			continue
-		var path: Array[Vector2i] = area_view.find_path(start, target)
-		if not path.is_empty() and path.size() < best_path_length:
-			best_resource_id = resource_id
-			best_path_length = path.size()
-	return best_resource_id
-
-func _dispatch_current_harvest_order() -> void:
-	if today_weather() == "storm":
-		# Storm (V.1): outdoor work stops, orders carry to tomorrow.
-		_harvest_order_notice.text = _seasons.message("storm_stopped",
-			"嵐のため屋外の作業を止めて、屋内で過ごす。指示は明日に持ち越す。")
-		return
-	if _area_order_active():
-		return
-	while not _harvest_orders.is_empty():
-		if _needs.sleeping:
-			return
-		var order: Dictionary = _harvest_orders[0]
-		# R.3: after 18:00 do not start a new (non-urgent) order;
-		# one already under way may finish.
-		if int(order.get("collected", 0)) <= 0 and _autonomy.evening_blocks_new_work(
-				_clock.minute_of_day, bool(order.get("urgent", false))):
-			_refresh_harvest_order_list()
-			return
-		if _target_met(order):
-			add_notification("info", str(_order_messages.get("target_done", "%sが目標の%d個になった。")) % [order.get("name", "素材"), int(order.get("quantity", 0))])
-			_harvest_orders.pop_front()
-			_refresh_harvest_order_list()
-			continue
-		var start: Vector2i = area_view.world_to_tile(area_view.to_local(settler.global_position))
-		var resource_id := _find_resource_for_order(order, start)
-		if resource_id.is_empty():
-			_fail_current_harvest_order(order)
-			continue
-		order["resource_id"] = resource_id
-		var target: Vector2i = area_view.get_resource_work_tile(resource_id, start)
-		var path: Array[Vector2i] = area_view.find_path(start, target)
-		if path.is_empty():
-			order["resource_id"] = ""
-			continue
-		settler.follow_path(path, area_view.tile_size)
-		_refresh_harvest_order_list()
-		return
-	_refresh_harvest_order_list()
-	_dispatch_mira_action()
-	_dispatch_area_order()
-
-func _fail_current_harvest_order(order: Dictionary) -> void:
-	var material_name := str(order.get("name", "素材"))
-	var message := str(_order_messages.get("exhausted", "%sが尽きた。採れる場所がないため次の指示へ進む。")) % material_name
-	_harvest_order_notice.text = message
-	settler.show_bubble(message)
-	add_notification("shortage", message)
-	_status_label.text = message
-	_harvest_orders.pop_front()
-	_refresh_harvest_order_list()
-
-func _finish_current_harvest_order() -> void:
-	_harvest_orders.pop_front()
-	_refresh_harvest_order_list()
-	_dispatch_current_harvest_order()
-
-func _harvest_for_current_order() -> void:
-	if _harvest_orders.is_empty():
-		return
-	var order: Dictionary = _harvest_orders[0]
-	var resource_id := str(order.get("resource_id", ""))
-	var result: Dictionary = area_view.harvest_one(resource_id, _clock.total_day_index)
-	if result.is_empty():
-		order["resource_id"] = ""
-		_dispatch_current_harvest_order()
-		return
-	var item_id := str(result.get("item_id", ""))
-	var amount := _seasonal_gather_amount(item_id,
-		int(result.get("amount", 1)))
-	_inventory[item_id] = int(_inventory.get(item_id, 0)) + amount
-	order["collected"] = int(order.get("collected", 0)) + amount
-	_refresh_inventory()
-	if _target_met(order):
-		add_notification("info", str(_order_messages.get("target_done", "%sが目標の%d個になった。")) % [order.get("name", "素材"), int(order.get("quantity", 0))])
-		_finish_current_harvest_order()
-		return
-	if str(order.get("kind", "normal")) != "target" and int(order["collected"]) >= int(order["quantity"]):
-		_finish_current_harvest_order()
-		return
-	if int(result.get("remaining", 0)) <= 0:
-		order["resource_id"] = ""
-	_dispatch_current_harvest_order()
-	_refresh_harvest_order_list()
+	return _order_panel.move(order_id, direction)
 
 func _on_settler_arrived() -> void:
 	if _clock.paused or _needs.sleeping or not _life_action.is_empty():
@@ -5633,7 +5280,7 @@ func _on_settler_arrived() -> void:
 		_complete_pending_placement()
 		return
 	if not _harvest_orders.is_empty():
-		_harvest_for_current_order()
+		_order_panel.harvest_for_current()
 		return
 	if not _ghosts.is_empty() and _pending_resource_id.is_empty():
 		return
@@ -5813,7 +5460,7 @@ func _dispatch_area_order() -> bool:
 				"deferred_omen",
 				"襲撃の予兆があるため、探索は明日に持ち越す。")
 			_refresh_map_panel()
-			_refresh_harvest_order_list()
+			_order_panel.refresh_list()
 		return false
 	var gather_minutes := 0
 	if str(order.get("kind", "")) == "explore":
@@ -5828,7 +5475,7 @@ func _dispatch_area_order() -> bool:
 				_areas.item_name(str(order.get("item_id", "")))]
 			add_notification("info", _status_label.text)
 			_refresh_map_panel()
-			_refresh_harvest_order_list()
+			_order_panel.refresh_list()
 			return _dispatch_area_order()
 		gather_minutes = _areas.gather_minutes(
 			str(target.get("kind", "")),
@@ -5933,7 +5580,7 @@ func _begin_area_work() -> void:
 			int(target.get("distance", 1)),
 			today_weather() == "snow", is_unlocked("shortcut"))
 	_refresh_map_panel()
-	_refresh_harvest_order_list()
+	_order_panel.refresh_list()
 
 
 ## Advance the working area-order timer by game minutes.
@@ -5992,9 +5639,9 @@ func advance_area_orders(minutes: int) -> bool:
 	_update_mini_title()
 	_update_clock_display()
 	_refresh_map_panel()
-	_refresh_harvest_order_list()
+	_order_panel.refresh_list()
 	if not _harvest_orders.is_empty():
-		_dispatch_current_harvest_order()
+		_order_panel.dispatch_current()
 	else:
 		_dispatch_area_order()
 	return true
@@ -6085,9 +5732,9 @@ func _setup_map_panel(canvas: CanvasLayer) -> void:
 		"inventory": _inventory_ref,
 		"exploration_preparation": exploration_preparation,
 		"dispatch_area_order": _dispatch_area_order,
-		"dispatch_harvest_order": _dispatch_current_harvest_order,
+		"dispatch_harvest_order": _order_panel.dispatch_current,
 		"has_harvest_orders": _has_harvest_orders,
-		"refresh_order_list": _refresh_harvest_order_list,
+		"refresh_order_list": _order_panel.refresh_list,
 		"update_mini_title": _update_mini_title,
 		"update_clock": _update_clock_display,
 		"stop_settler": _stop_settler_moving,
@@ -6255,7 +5902,7 @@ func load_from_slot(slot_id: String) -> bool:
 	_dispatch_mira_action()
 	_status_label.text = "ロードした。続きをどうぞ。"
 	_refresh_inventory()
-	_refresh_harvest_order_list()
+	_order_panel.refresh_list()
 	_update_clock_display()
 	_update_needs_display()
 	return true
@@ -6344,7 +5991,7 @@ func snapshot_world() -> Dictionary:
 		"inventory": _inventory.duplicate(true),
 		"work_orders": {
 			"harvest_orders": get_harvest_order_snapshots(),
-			"next_harvest_order_id": _next_harvest_order_id,
+			"next_harvest_order_id": _order_panel.next_order_id(),
 			"pending_resource_id": _pending_resource_id,
 		},
 		"areas": {
@@ -6439,9 +6086,10 @@ func apply_world(world: Dictionary) -> void:
 				order["kind"] = "normal"
 			order["urgent"] = bool(order.get("urgent", false))
 			_harvest_orders.append(order)
-	_next_harvest_order_id = int(orders.get("next_harvest_order_id", _harvest_orders.size() + 1))
+	_order_panel.set_next_order_id(int(orders.get(
+		"next_harvest_order_id", _harvest_orders.size() + 1)))
 	_pending_resource_id = str(orders.get("pending_resource_id", ""))
-	_harvest_order_notice.text = ""
+	_order_panel.clear_notice()
 	var residents: Array = world.get("residents", [])
 	settler.stop_moving()
 	if not residents.is_empty() and residents[0] is Dictionary:
@@ -6515,7 +6163,7 @@ func apply_world(world: Dictionary) -> void:
 	_sync_immigrant_slots()
 	_refresh_immigrant_presence()
 	_immigrant_ui.refresh()
-	_refresh_harvest_order_list()
+	_order_panel.refresh_list()
 	_rita_trade.clear_basket()
 	_rita_trade.close_panel()
 	_refresh_rita_presence()
